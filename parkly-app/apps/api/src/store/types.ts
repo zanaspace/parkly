@@ -3,6 +3,7 @@ import type {
   CorporateBookingStatus,
   CorporateFinanceSummary,
   CorporateTenantBillingSummary,
+  CorporateUnattributedBooking,
   MonthlyStatement,
   OperatorEarningsReport,
   PlatformEarningsReport,
@@ -1938,6 +1939,13 @@ export type Store = {
     markBookingsPaid(
       corporateId: string,
       billingPeriod: string,
+    ): Promise<{ count: number; amountKobo: number }>;
+    /** Completed/active bookings by this tenant's members with no corporate_bookings row yet. */
+    findUnattributedMemberBookings(corporateId: string): Promise<CorporateUnattributedBooking[]>;
+    /** Records a corporate_bookings row (ACCRUED) for every booking the above method found. */
+    backfillMemberBookings(
+      corporateId: string,
+      companyName: string,
     ): Promise<{ count: number; amountKobo: number }>;
   };
 };

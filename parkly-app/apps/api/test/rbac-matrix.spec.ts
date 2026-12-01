@@ -629,6 +629,12 @@ MATRIX.push(
     route: 'GET /v1/admin/corporate/tenants/{corporateId}/finance',
     expect: only(['ADMIN_FINANCE', 'ADMIN_OPS', 'SUPER_ADMIN'], 200, 403),
   },
+  {
+    method: 'GET',
+    path: `/v1/admin/corporate/tenants/${CORP_A}/unattributed`,
+    route: 'GET /v1/admin/corporate/tenants/{corporateId}/unattributed',
+    expect: only(['ADMIN_FINANCE', 'ADMIN_OPS', 'SUPER_ADMIN'], 200, 403),
+  },
 );
 
 /** Endpoints covered by dedicated tests instead (public, write-only or per-user resources). */
@@ -741,6 +747,7 @@ const COVERED_ELSEWHERE = new Set([
   // first allowed call: corporate/admin-billing.spec
   'POST /v1/admin/corporate/tenants/{corporateId}/invoice',
   'POST /v1/admin/corporate/tenants/{corporateId}/mark-paid',
+  'POST /v1/admin/corporate/tenants/{corporateId}/backfill',
 ]);
 
 describe('RBAC matrix', () => {

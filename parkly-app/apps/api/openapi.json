@@ -27370,6 +27370,173 @@
         }
       }
     },
+    "/v1/admin/corporate/tenants/{corporateId}/unattributed": {
+      "get": {
+        "tags": [
+          "admin",
+          "corporate"
+        ],
+        "summary": "Bookings by this tenant's linked drivers that were never charged to it",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "corporateId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Unattributed bookings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "bookings": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "bookingId": {
+                            "type": "string"
+                          },
+                          "driverUserId": {
+                            "type": "string"
+                          },
+                          "driverName": {
+                            "type": "string"
+                          },
+                          "workEmail": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "vehiclePlate": {
+                            "type": "string"
+                          },
+                          "lotName": {
+                            "type": "string"
+                          },
+                          "bookingCode": {
+                            "type": "string"
+                          },
+                          "startsAt": {
+                            "type": "string"
+                          },
+                          "endsAt": {
+                            "type": "string"
+                          },
+                          "priceKobo": {
+                            "type": "integer"
+                          },
+                          "serviceFeeKobo": {
+                            "type": "integer"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "bookingId",
+                          "driverUserId",
+                          "driverName",
+                          "priceKobo",
+                          "serviceFeeKobo",
+                          "status",
+                          "createdAt"
+                        ]
+                      }
+                    },
+                    "total": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "bookings",
+                    "total"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tenant not found"
+          }
+        }
+      }
+    },
+    "/v1/admin/corporate/tenants/{corporateId}/backfill": {
+      "post": {
+        "tags": [
+          "admin",
+          "corporate"
+        ],
+        "summary": "Attribute a tenant's linked drivers' missed bookings to it, ACCRUED",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "corporateId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bookings backfilled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "corporateId": {
+                      "type": "string"
+                    },
+                    "bookingsBackfilled": {
+                      "type": "integer"
+                    },
+                    "amountKobo": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "corporateId",
+                    "bookingsBackfilled",
+                    "amountKobo"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tenant not found"
+          },
+          "409": {
+            "description": "Nothing to backfill"
+          }
+        }
+      }
+    },
     "/v1/admin/corporate/tenants/{corporateId}/invoice": {
       "post": {
         "tags": [
