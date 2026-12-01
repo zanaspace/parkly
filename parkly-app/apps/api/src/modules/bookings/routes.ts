@@ -484,7 +484,8 @@ export function bookingRoutes(deps: AppDeps) {
         let companyName = body.corporateCompany ?? null;
 
         const cleanCompany = (body.corporateCompany ?? 'Corporate Fleet').trim();
-        const slugCandidate = cleanCompany.toLowerCase().replace(/[^a-z0-9-]/g, '') || 'sellyticshq';
+        const slugCandidate =
+          cleanCompany.toLowerCase().replace(/[^a-z0-9-]/g, '') || 'sellyticshq';
 
         // 1. Direct match on slug
         let directMatch = await deps.store.corporate.findBySlug(slugCandidate);
