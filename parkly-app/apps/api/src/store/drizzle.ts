@@ -65,6 +65,7 @@ import {
   findUnattributedCorporateMemberBookings,
   getCorporateFinanceSummary,
   listCorporateBookings,
+  listCorporateMembersWithDetails,
   listCorporateTenantBillingSummaries,
   markCorporateBookingsInvoiced,
   markCorporateBookingsPaid,
@@ -1924,6 +1925,7 @@ export function drizzleStore(db: Db): Store {
           );
         return rows as CorporateMemberRow[];
       },
+      listMembersWithDetails: (corporateId) => listCorporateMembersWithDetails(db, corporateId),
       async findMember(corporateId, userId) {
         const [row] = await db
           .select()

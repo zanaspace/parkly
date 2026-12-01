@@ -742,6 +742,7 @@ const COVERED_ELSEWHERE = new Set([
   'POST /v1/corp/work-email/verify-otp',
   'GET /v1/corp/{slug}/bookings',
   'GET /v1/corp/{slug}/finance',
+  'GET /v1/corp/{slug}/members',
   // corporate:billing:invoice (ADMIN_FINANCE/SUPER_ADMIN); each call consumes the ACCRUED/
   // INVOICED rows it moves, so replaying the same row per-role here would desync after the
   // first allowed call: corporate/admin-billing.spec

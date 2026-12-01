@@ -2,6 +2,7 @@ import type {
   CorporateBookingItem,
   CorporateBookingStatus,
   CorporateFinanceSummary,
+  CorporateMemberDetail,
   CorporateTenantBillingSummary,
   CorporateUnattributedBooking,
   MonthlyStatement,
@@ -1841,6 +1842,8 @@ export type Store = {
       workEmail?: string | null;
     }): Promise<CorporateMemberRow>;
     listMembers(corporateId: string): Promise<CorporateMemberRow[]>;
+    /** Staff directory: active members with driver name and cost-center name resolved. */
+    listMembersWithDetails(corporateId: string): Promise<CorporateMemberDetail[]>;
     findMember(corporateId: string, userId: string): Promise<CorporateMemberRow | null>;
     findTenantsForUser(
       userId: string,

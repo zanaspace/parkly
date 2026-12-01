@@ -26942,6 +26942,104 @@
         }
       }
     },
+    "/v1/corp/{slug}/members": {
+      "get": {
+        "tags": [
+          "corporate"
+        ],
+        "summary": "Staff directory: members linked via work-email, CSV roster or domain auto-match",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "slug",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Corporate staff directory",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "members": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "userId": {
+                            "type": "string"
+                          },
+                          "driverName": {
+                            "type": "string"
+                          },
+                          "workEmail": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "role": {
+                            "type": "string",
+                            "enum": [
+                              "CORP_ADMIN",
+                              "HR_MANAGER",
+                              "FLEET_DISPATCHER",
+                              "SECURITY_GUARD",
+                              "EMPLOYEE"
+                            ]
+                          },
+                          "costCenterName": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "isActive": {
+                            "type": "boolean"
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "userId",
+                          "driverName",
+                          "workEmail",
+                          "role",
+                          "costCenterName",
+                          "isActive",
+                          "createdAt"
+                        ]
+                      }
+                    },
+                    "total": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "members",
+                    "total"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tenant not found"
+          }
+        }
+      }
+    },
     "/v1/admin/corporate/tenants": {
       "get": {
         "tags": [

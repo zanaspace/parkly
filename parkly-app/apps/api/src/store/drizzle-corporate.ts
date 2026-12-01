@@ -7,6 +7,7 @@ import type {
   CorporateBookingStatus,
   CorporateCostCenterSummary,
   CorporateFinanceSummary,
+  CorporateMemberDetail,
   CorporateTenantBillingSummary,
   CorporateUnattributedBooking,
 } from '@parkly/contracts';
@@ -494,4 +495,47 @@ export async function markCorporateBookingsPaid(
     count: rows.length,
     amountKobo: rows.reduce((sum, r) => sum + r.amountKobo + r.vatKobo, 0),
   };
+}
+
+/**
+ * Staff directory: every active member linked via work-email verification, CSV roster upload or
+ * email-domain auto-match — the roster a driver's "Dual-Profile Activated" flow creates, distinct
+ * from the join-code Field & Fleet Driver Directory.
+ */
+export async function listCorporateMembersWithDetails(
+  db: Db,
+  corporateId: string,
+): Promise<CorporateMemberDetail[]> {
+  const rows = await db
+    .select({
+      id: corporateMembers.id,
+      userId: corporateMembers.userId,
+      role: corporateMembers.role,
+      workEmail: corporateMembers.workEmail,
+      isActive: corporateMembers.isActive,
+      createdAt: corporateMembers.createdAt,
+      firstName: users.firstName,
+      lastName: users.lastName,
+      costCenterName: corporateCostCenters.name,
+    })
+    .from(corporateMembers)
+    .leftJoin(users, eq(corporateMembers.userId, users.id))
+    .leftJoin(corporateCostCenters, eq(corporateMembers.costCenterId, corporateCostCenters.id))
+    .where(and(eq(corporateMembers.corporateId, corporateId), eq(corporateMembers.isActive, true)))
+    .orderBy(desc(corporateMembers.createdAt));
+
+  return rows.map((r) => {
+    const driverName = [r.firstName, r.lastName].filter(Boolean).join(' ').trim();
+    return {
+      id: r.id,
+      userId: r.userId,
+      driverName:
+        driverName || (r.workEmail ? r.workEmail.split('@')[0] : null) || 'Corporate Staff',
+      workEmail: r.workEmail,
+      role: r.role,
+      costCenterName: r.costCenterName ?? null,
+      isActive: r.isActive,
+      createdAt: r.createdAt.toISOString(),
+    };
+  });
 }
