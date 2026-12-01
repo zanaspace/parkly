@@ -1918,6 +1918,15 @@ export type Store = {
       billingPeriod?: string;
       status?: CorporateBookingStatus;
     }): Promise<CorporateBookingRow>;
+    /**
+     * If this booking was already attributed to an employer, adds an overstay charge to that
+     * same row (reopening it to ACCRUED if it had been invoiced or paid) and returns it; null if
+     * the booking was never corporate-sponsored, so the caller falls back to billing the driver.
+     */
+    chargeOverstayToEmployer(
+      bookingId: string,
+      overstayAmountKobo: number,
+    ): Promise<CorporateBookingRow | null>;
     listBookings(
       corporateId: string,
       options?: {

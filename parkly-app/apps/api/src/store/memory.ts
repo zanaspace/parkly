@@ -1803,6 +1803,16 @@ export class MemoryStore implements Store {
       this.corporateBookingRows.set(row.id, row);
       return { ...row };
     },
+    chargeOverstayToEmployer: async (bookingId, overstayAmountKobo) => {
+      const row = Array.from(this.corporateBookingRows.values()).find(
+        (b) => b.bookingId === bookingId,
+      );
+      if (!row) return null;
+      row.amountKobo += overstayAmountKobo;
+      row.vatKobo += Math.round(overstayAmountKobo * 0.075);
+      row.status = 'ACCRUED';
+      return { ...row };
+    },
     listBookings: async (corporateId, options) => {
       let items = Array.from(this.corporateBookingRows.values()).filter(
         (b) => b.corporateId === corporateId,
