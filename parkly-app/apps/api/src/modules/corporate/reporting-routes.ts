@@ -94,8 +94,8 @@ async function resolveOrEnsureTenant(deps: AppDeps, slug: string) {
     }
   }
 
-  if (!tenant && KNOWN_DEMO_TENANTS[cleanSlug]) {
-    const demo = KNOWN_DEMO_TENANTS[cleanSlug]!;
+  const demo = KNOWN_DEMO_TENANTS[cleanSlug];
+  if (!tenant && demo) {
     const account = await deps.store.corporate.createAccount({
       slug: cleanSlug,
       legalName: demo.legalName,

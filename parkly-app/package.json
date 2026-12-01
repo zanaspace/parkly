@@ -25,5 +25,10 @@
     "supabase": "2.121.0",
     "turbo": "2.11.8",
     "typescript": "5.9.3"
+  },
+  "pnpm": {
+    "overrides": {
+      "cross-spawn": "^7.1.2"
+    }
   }
 }
