@@ -265,3 +265,42 @@ export const MarkCorporateBillingResponseSchema = z.object({
   amountKobo: z.number().int(),
 });
 export type MarkCorporateBillingResponse = z.infer<typeof MarkCorporateBillingResponseSchema>;
+
+/**
+ * A completed/active booking made by a verified member of this corporate tenant that never got
+ * an employer charge recorded — e.g. attribution failed at checkout, or happened before the fix
+ * that made a driver's real membership always win. Surfaced so an admin can backfill it.
+ */
+export const CorporateUnattributedBookingSchema = z.object({
+  bookingId: z.string(),
+  driverUserId: z.string(),
+  driverName: z.string(),
+  workEmail: z.string().nullable().optional(),
+  vehiclePlate: z.string().optional(),
+  lotName: z.string().optional(),
+  bookingCode: z.string().optional(),
+  startsAt: z.string().optional(),
+  endsAt: z.string().optional(),
+  priceKobo: z.number().int(),
+  serviceFeeKobo: z.number().int(),
+  status: z.string(),
+  createdAt: z.string(),
+});
+export type CorporateUnattributedBooking = z.infer<typeof CorporateUnattributedBookingSchema>;
+
+export const ListCorporateUnattributedBookingsResponseSchema = z.object({
+  bookings: z.array(CorporateUnattributedBookingSchema),
+  total: z.number().int(),
+});
+export type ListCorporateUnattributedBookingsResponse = z.infer<
+  typeof ListCorporateUnattributedBookingsResponseSchema
+>;
+
+export const BackfillCorporateBookingsResponseSchema = z.object({
+  corporateId: z.string(),
+  bookingsBackfilled: z.number().int(),
+  amountKobo: z.number().int(),
+});
+export type BackfillCorporateBookingsResponse = z.infer<
+  typeof BackfillCorporateBookingsResponseSchema
+>;

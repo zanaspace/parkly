@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import type { Db } from '@parkly/db';
 import { schema } from '@parkly/db';
@@ -8,11 +8,21 @@ import type {
   CorporateCostCenterSummary,
   CorporateFinanceSummary,
   CorporateTenantBillingSummary,
+  CorporateUnattributedBooking,
 } from '@parkly/contracts';
 import type { CorporateBookingRow } from './types.js';
 
-const { corporateBookings, corporateAccounts, bookings, lots, users, corporateCostCenters } =
-  schema;
+const {
+  corporateBookings,
+  corporateAccounts,
+  corporateMembers,
+  bookings,
+  lots,
+  users,
+  corporateCostCenters,
+} = schema;
+
+const BILLABLE_BOOKING_STATUSES = ['CONFIRMED', 'CHECKED_IN', 'COMPLETED'] as const;
 
 export function currentBillingPeriod(d: Date = new Date()): string {
   return d.toISOString().slice(0, 7);
@@ -346,6 +356,120 @@ export async function markCorporateBookingsInvoiced(
     count: rows.length,
     amountKobo: rows.reduce((sum, r) => sum + r.amountKobo + r.vatKobo, 0),
   };
+}
+
+/**
+ * Completed/active bookings made by this tenant's verified members that have no corresponding
+ * `corporate_bookings` row yet — e.g. attribution failed at checkout, or happened before a fix
+ * that corrected which tenant a driver's booking resolves to. Lets an admin recover them.
+ */
+export async function findUnattributedCorporateMemberBookings(
+  db: Db,
+  corporateId: string,
+): Promise<CorporateUnattributedBooking[]> {
+  const members = await db
+    .select({
+      userId: corporateMembers.userId,
+      workEmail: corporateMembers.workEmail,
+      costCenterId: corporateMembers.costCenterId,
+    })
+    .from(corporateMembers)
+    .where(and(eq(corporateMembers.corporateId, corporateId), eq(corporateMembers.isActive, true)));
+  if (members.length === 0) return [];
+
+  const memberById = new Map(members.map((m) => [m.userId, m]));
+  const userIds = members.map((m) => m.userId);
+
+  const rows = await db
+    .select({
+      bookingId: bookings.id,
+      driverId: bookings.driverId,
+      code: bookings.code,
+      priceKobo: bookings.priceKobo,
+      serviceFeeKobo: bookings.serviceFeeKobo,
+      status: bookings.status,
+      startAt: bookings.startAt,
+      endAt: bookings.endAt,
+      createdAt: bookings.createdAt,
+      plateNormSnapshot: bookings.plateNormSnapshot,
+      lotName: lots.name,
+      driverFirstName: users.firstName,
+      driverLastName: users.lastName,
+    })
+    .from(bookings)
+    .leftJoin(lots, eq(bookings.lotId, lots.id))
+    .leftJoin(users, eq(bookings.driverId, users.id))
+    .leftJoin(corporateBookings, eq(corporateBookings.bookingId, bookings.id))
+    .where(
+      and(
+        inArray(bookings.driverId, userIds),
+        inArray(bookings.status, BILLABLE_BOOKING_STATUSES),
+        isNull(corporateBookings.id),
+      ),
+    )
+    .orderBy(desc(bookings.createdAt));
+
+  return rows.map((r) => {
+    const driverFullName = [r.driverFirstName, r.driverLastName].filter(Boolean).join(' ').trim();
+    return {
+      bookingId: r.bookingId,
+      driverUserId: r.driverId,
+      driverName: driverFullName || 'Corporate Driver',
+      workEmail: memberById.get(r.driverId)?.workEmail ?? null,
+      vehiclePlate: r.plateNormSnapshot ?? undefined,
+      lotName: r.lotName ?? undefined,
+      bookingCode: r.code,
+      startsAt: r.startAt?.toISOString(),
+      endsAt: r.endAt?.toISOString(),
+      priceKobo: r.priceKobo,
+      serviceFeeKobo: r.serviceFeeKobo,
+      status: r.status,
+      createdAt: r.createdAt.toISOString(),
+    };
+  });
+}
+
+/** Records a corporate_bookings row for every unattributed booking found above, ACCRUED. */
+export async function backfillCorporateMemberBookings(
+  db: Db,
+  corporateId: string,
+  companyName: string,
+): Promise<{ count: number; amountKobo: number }> {
+  const members = await db
+    .select({ userId: corporateMembers.userId, costCenterId: corporateMembers.costCenterId })
+    .from(corporateMembers)
+    .where(and(eq(corporateMembers.corporateId, corporateId), eq(corporateMembers.isActive, true)));
+  const costCenterByUser = new Map(members.map((m) => [m.userId, m.costCenterId]));
+
+  const unattributed = await findUnattributedCorporateMemberBookings(db, corporateId);
+  let count = 0;
+  let amountKobo = 0;
+
+  for (const b of unattributed) {
+    const billingPeriod = b.createdAt.slice(0, 7);
+    const vatKobo = Math.round(b.priceKobo * 0.075);
+    try {
+      await recordCorporateBooking(db, {
+        corporateId,
+        bookingId: b.bookingId,
+        driverUserId: b.driverUserId,
+        costCenterId: costCenterByUser.get(b.driverUserId) ?? null,
+        workEmail: b.workEmail ?? null,
+        companyName,
+        amountKobo: b.priceKobo,
+        serviceFeeKobo: b.serviceFeeKobo,
+        vatKobo,
+        billingPeriod,
+      });
+      count += 1;
+      amountKobo += b.priceKobo + vatKobo;
+    } catch {
+      // Already attributed (unique booking_id) by a concurrent backfill or a late-landing
+      // checkout attribution; skip it rather than aborting the rest of the batch.
+    }
+  }
+
+  return { count, amountKobo };
 }
 
 /** Bulk-transitions a tenant's INVOICED bookings for a period to PAID; returns what moved. */

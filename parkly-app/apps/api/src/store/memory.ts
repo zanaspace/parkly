@@ -1997,6 +1997,78 @@ export class MemoryStore implements Store {
       }
       return { count, amountKobo };
     },
+    findUnattributedMemberBookings: async (corporateId) => {
+      const members = Array.from(this.corporateMemberRows.values()).filter(
+        (m) => m.corporateId === corporateId && m.isActive,
+      );
+      if (members.length === 0) return [];
+      const memberByUser = new Map(members.map((m) => [m.userId, m]));
+      const attributedBookingIds = new Set(
+        Array.from(this.corporateBookingRows.values()).map((cb) => cb.bookingId),
+      );
+      const billable = new Set(['CONFIRMED', 'CHECKED_IN', 'COMPLETED']);
+
+      return this.booking.bookingRows
+        .filter(
+          (b) =>
+            memberByUser.has(b.driverId) &&
+            billable.has(b.status) &&
+            !attributedBookingIds.has(b.id),
+        )
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+        .map((b) => {
+          const member = memberByUser.get(b.driverId);
+          const user = this.userRows.get(b.driverId);
+          const driverFullName = user
+            ? [user.firstName, user.lastName].filter(Boolean).join(' ').trim()
+            : '';
+          const lot = this.lotRows.get(b.lotId);
+          return {
+            bookingId: b.id,
+            driverUserId: b.driverId,
+            driverName: driverFullName || 'Corporate Driver',
+            workEmail: member?.workEmail ?? null,
+            vehiclePlate: b.plateNorm,
+            lotName: lot?.name,
+            bookingCode: b.code,
+            startsAt: b.startAt.toISOString(),
+            endsAt: b.endAt.toISOString(),
+            priceKobo: b.priceKobo,
+            serviceFeeKobo: b.serviceFeeKobo,
+            status: b.status,
+            createdAt: b.createdAt.toISOString(),
+          };
+        });
+    },
+    backfillMemberBookings: async (corporateId, companyName) => {
+      const members = Array.from(this.corporateMemberRows.values()).filter(
+        (m) => m.corporateId === corporateId && m.isActive,
+      );
+      const costCenterByUser = new Map(members.map((m) => [m.userId, m.costCenterId]));
+      const unattributed = await this.corporate.findUnattributedMemberBookings(corporateId);
+
+      let count = 0;
+      let amountKobo = 0;
+      for (const b of unattributed) {
+        const billingPeriod = b.createdAt.slice(0, 7);
+        const vatKobo = Math.round(b.priceKobo * 0.075);
+        await this.corporate.recordBooking({
+          corporateId,
+          bookingId: b.bookingId,
+          driverUserId: b.driverUserId,
+          costCenterId: costCenterByUser.get(b.driverUserId) ?? null,
+          workEmail: b.workEmail ?? null,
+          companyName,
+          amountKobo: b.priceKobo,
+          serviceFeeKobo: b.serviceFeeKobo,
+          vatKobo,
+          billingPeriod,
+        });
+        count += 1;
+        amountKobo += b.priceKobo + vatKobo;
+      }
+      return { count, amountKobo };
+    },
   };
 
   private mustFile(id: string) {

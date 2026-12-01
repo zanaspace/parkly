@@ -483,41 +483,45 @@ export function bookingRoutes(deps: AppDeps) {
         let workEmail: string | null = null;
         let companyName = body.corporateCompany ?? null;
 
+        // 1. The driver's own verified corporate membership always wins. It must never be
+        //    overridden by a free-text company name the client happened to send — otherwise a
+        //    driver who is actually linked to their real employer can get silently attributed
+        //    to a different (or auto-provisioned demo/duplicate) tenant, and the real company's
+        //    dashboard never sees the charge.
+        const userTenants = await deps.store.corporate.findTenantsForUser(driverId);
+        const membershipTenant = userTenants[0];
+        if (membershipTenant) {
+          const tenantMatch = await deps.store.corporate.findBySlug(membershipTenant.slug);
+          if (tenantMatch) {
+            corporateTenantId = tenantMatch.account.id;
+            companyName = tenantMatch.account.legalName;
+          }
+        }
+
         const cleanCompany = (body.corporateCompany ?? 'Corporate Fleet').trim();
         const slugCandidate =
           cleanCompany.toLowerCase().replace(/[^a-z0-9-]/g, '') || 'sellyticshq';
 
-        // 1. Direct match on slug
-        let directMatch = await deps.store.corporate.findBySlug(slugCandidate);
-
-        // 2. Common aliases
-        if (!directMatch) {
-          if (slugCandidate.includes('sellytichq') || slugCandidate.includes('sellyticshq')) {
-            directMatch =
-              (await deps.store.corporate.findBySlug('sellytichq')) ??
-              (await deps.store.corporate.findBySlug('sellyticshq'));
-          } else if (slugCandidate.includes('cicod')) {
-            directMatch =
-              (await deps.store.corporate.findBySlug('cicodcrm')) ??
-              (await deps.store.corporate.findBySlug('cicod'));
-          }
-        }
-
-        if (directMatch) {
-          corporateTenantId = directMatch.account.id;
-          companyName = directMatch.account.legalName;
-        }
-
-        // 3. User's memberships
+        // 2. Direct match on slug (only reached for a driver with no existing membership)
         if (!corporateTenantId) {
-          const userTenants = await deps.store.corporate.findTenantsForUser(driverId);
-          const first = userTenants[0];
-          if (first) {
-            const tenantMatch = await deps.store.corporate.findBySlug(first.slug);
-            if (tenantMatch) {
-              corporateTenantId = tenantMatch.account.id;
-              companyName = tenantMatch.account.legalName;
+          let directMatch = await deps.store.corporate.findBySlug(slugCandidate);
+
+          // 3. Common aliases
+          if (!directMatch) {
+            if (slugCandidate.includes('sellytichq') || slugCandidate.includes('sellyticshq')) {
+              directMatch =
+                (await deps.store.corporate.findBySlug('sellytichq')) ??
+                (await deps.store.corporate.findBySlug('sellyticshq'));
+            } else if (slugCandidate.includes('cicod')) {
+              directMatch =
+                (await deps.store.corporate.findBySlug('cicodcrm')) ??
+                (await deps.store.corporate.findBySlug('cicod'));
             }
+          }
+
+          if (directMatch) {
+            corporateTenantId = directMatch.account.id;
+            companyName = directMatch.account.legalName;
           }
         }
 
@@ -568,7 +572,10 @@ export function bookingRoutes(deps: AppDeps) {
           });
         }
       } catch (attribErr) {
-        deps.logger.warn(
+        // The booking and payment already succeeded; a billing-attribution failure must not
+        // undo that. But it silently drops a company's charge, so it's an error, not a warning
+        // — the admin "unattributed bookings" backfill is the recovery path for this booking.
+        deps.logger.error(
           { err: attribErr, bookingId },
           'Failed to record corporate booking attribution',
         );

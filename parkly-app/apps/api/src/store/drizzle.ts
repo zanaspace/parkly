@@ -61,6 +61,8 @@ import { drizzleSupport } from './drizzle-support.js';
 import { drizzleBookings } from './drizzle-bookings.js';
 import { drizzlePasses } from './drizzle-passes.js';
 import {
+  backfillCorporateMemberBookings,
+  findUnattributedCorporateMemberBookings,
   getCorporateFinanceSummary,
   listCorporateBookings,
   listCorporateTenantBillingSummaries,
@@ -2216,6 +2218,10 @@ export function drizzleStore(db: Db): Store {
         markCorporateBookingsInvoiced(db, corporateId, billingPeriod),
       markBookingsPaid: (corporateId, billingPeriod) =>
         markCorporateBookingsPaid(db, corporateId, billingPeriod),
+      findUnattributedMemberBookings: (corporateId) =>
+        findUnattributedCorporateMemberBookings(db, corporateId),
+      backfillMemberBookings: (corporateId, companyName) =>
+        backfillCorporateMemberBookings(db, corporateId, companyName),
     },
   };
 }

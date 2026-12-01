@@ -1,8 +1,10 @@
 import { createRoute, OpenAPIHono, z } from '@hono/zod-openapi';
 import {
+  BackfillCorporateBookingsResponseSchema,
   CorporateBookingItemSchema,
   CorporateFinanceSummarySchema,
   ListCorporateTenantBillingResponseSchema,
+  ListCorporateUnattributedBookingsResponseSchema,
   MarkCorporateBillingRequestSchema,
   MarkCorporateBillingResponseSchema,
 } from '@parkly/contracts';
@@ -139,6 +141,81 @@ export function adminCorporateBillingRoutes(deps: AppDeps) {
 
       const finance = await deps.store.corporate.getFinanceSummary(corporateId, period);
       return c.json(finance, 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: 'get',
+      path: '/admin/corporate/tenants/{corporateId}/unattributed',
+      tags: ['admin', 'corporate'],
+      summary: "Bookings by this tenant's linked drivers that were never charged to it",
+      security: [{ bearerAuth: [] }],
+      middleware: [authenticate(deps.verifyToken), loadActor(deps.store)],
+      request: { params: z.object({ corporateId: z.string().min(1) }) },
+      responses: {
+        200: {
+          description: 'Unattributed bookings',
+          ...json(ListCorporateUnattributedBookingsResponseSchema),
+        },
+        404: { description: 'Tenant not found' },
+      },
+    }),
+    async (c) => {
+      authorize(c, deps.logger, 'corporate:billing:read', {});
+      const { corporateId } = c.req.valid('param');
+      await requireTenant(deps, corporateId);
+
+      const bookings = await deps.store.corporate.findUnattributedMemberBookings(corporateId);
+      return c.json({ bookings, total: bookings.length }, 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: '/admin/corporate/tenants/{corporateId}/backfill',
+      tags: ['admin', 'corporate'],
+      summary: "Attribute a tenant's linked drivers' missed bookings to it, ACCRUED",
+      security: [{ bearerAuth: [] }],
+      middleware: [authenticate(deps.verifyToken), loadActor(deps.store)],
+      request: { params: z.object({ corporateId: z.string().min(1) }) },
+      responses: {
+        200: {
+          description: 'Bookings backfilled',
+          ...json(BackfillCorporateBookingsResponseSchema),
+        },
+        404: { description: 'Tenant not found' },
+        409: { description: 'Nothing to backfill' },
+      },
+    }),
+    async (c) => {
+      authorize(c, deps.logger, 'corporate:billing:invoice', {});
+      const { corporateId } = c.req.valid('param');
+      const tenant = await requireTenant(deps, corporateId);
+
+      const result = await deps.store.corporate.backfillMemberBookings(
+        corporateId,
+        tenant.legalName,
+      );
+      if (result.count === 0) {
+        throw new ApiError(
+          'INVALID_STATE_TRANSITION',
+          `No unattributed bookings for ${tenant.legalName}`,
+        );
+      }
+
+      await audit(c, deps, {
+        action: 'corporate.bookings_backfilled',
+        entityType: 'corporate_account',
+        entityId: corporateId,
+        after: result,
+      });
+
+      return c.json(
+        { corporateId, bookingsBackfilled: result.count, amountKobo: result.amountKobo },
+        200,
+      );
     },
   );
 

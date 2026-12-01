@@ -192,6 +192,55 @@ describe('POST /v1/bookings (FR-BOOK-001)', () => {
     expect(slots.every((s) => s.booked === 1 && s.held === 0)).toBe(true);
   });
 
+  it('attributes a corporate booking to the driver’s real linked employer, even when a differently-spelled tenant also exists', async () => {
+    const t = await setup();
+    const driver = await t.newDriver();
+
+    // The driver's own, real, verified employer link.
+    const realEmployer = await t.store.corporate.createAccount({
+      slug: 'sellytichq',
+      legalName: 'Sellyticshq Inc (real tenant)',
+      cacRcNumber: 'RC123456',
+      industry: 'Technology',
+      headOfficeAddress: 'Victoria Island, Lagos',
+      primaryContactName: 'Corp Admin',
+      primaryContactEmail: 'admin@sellytichq.com',
+      primaryContactPhone: '+2348030001122',
+    });
+    await t.store.corporate.addMember({ corporateId: realEmployer.id, userId: driver.id });
+
+    // A separate tenant under the alias spelling the resolver also recognizes (e.g. a stray
+    // demo/duplicate account) — picking this by slug guess instead of the real membership is
+    // exactly the bug: the company a driver is actually linked to never sees the charge.
+    const decoyTenant = await t.store.corporate.createAccount({
+      slug: 'sellyticshq',
+      legalName: 'Sellyticshq Inc (decoy)',
+      cacRcNumber: 'RC999999',
+      industry: 'Technology',
+      headOfficeAddress: 'Lekki, Lagos',
+      primaryContactName: 'Someone Else',
+      primaryContactEmail: 'admin@sellyticshq.com',
+      primaryContactPhone: '+2348030009999',
+    });
+
+    const res = await t.book(driver, randomUUID(), {
+      corporate: true,
+      corporateCompany: 'Sellyticshq',
+    });
+    expect(res.status).toBe(201);
+    const body = res.body as unknown as Created;
+
+    const attributedToReal = await t.store.corporate.listBookings(realEmployer.id, {});
+    expect(attributedToReal).toHaveLength(1);
+    expect(attributedToReal[0]).toMatchObject({
+      driverUserId: driver.id,
+      bookingId: body.booking.id,
+    });
+
+    const attributedToDecoy = await t.store.corporate.listBookings(decoyTenant.id, {});
+    expect(attributedToDecoy).toHaveLength(0);
+  });
+
   it('needs an Idempotency-Key and replays the first answer for a repeat', async () => {
     const t = await setup();
     const driver = await t.newDriver();

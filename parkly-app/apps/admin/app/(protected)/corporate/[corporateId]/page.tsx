@@ -2,9 +2,11 @@ import type {
   CorporateBookingItem,
   CorporateFinanceSummary,
   ListCorporateTenantBillingResponse,
+  ListCorporateUnattributedBookingsResponse,
 } from '@parkly/contracts';
 import { Text } from '@parkly/ui';
 import Link from 'next/link';
+import { CorporateBackfillAction } from '../../../../components/corporate-backfill-action';
 import { CorporateBillingAction } from '../../../../components/corporate-billing-action';
 import { apiFetch } from '../../../../lib/api';
 import { requireAccess } from '../../../../lib/auth/session';
@@ -66,7 +68,7 @@ export default async function CorporateTenantBillingPage({
     );
   }
 
-  const [tenantsRes, financeRes, bookingsRes] = await Promise.all([
+  const [tenantsRes, financeRes, bookingsRes, unattributedRes] = await Promise.all([
     apiFetch<ListCorporateTenantBillingResponse>(
       publicEnv().apiUrl,
       `/v1/admin/corporate/tenants?period=${period}`,
@@ -84,10 +86,20 @@ export default async function CorporateTenantBillingPage({
       }`,
       accessToken,
     ).catch(() => null),
+    apiFetch<ListCorporateUnattributedBookingsResponse>(
+      publicEnv().apiUrl,
+      `/v1/admin/corporate/tenants/${corporateId}/unattributed`,
+      accessToken,
+    ).catch(() => null),
   ]);
 
   const tenant = tenantsRes?.tenants.find((t) => t.corporateId === corporateId);
   const bookings = bookingsRes?.bookings ?? [];
+  const unattributed = unattributedRes?.bookings ?? [];
+  const unattributedAmountKobo = unattributed.reduce(
+    (sum, b) => sum + b.priceKobo + Math.round(b.priceKobo * 0.075),
+    0,
+  );
 
   if (!tenant) {
     return (
@@ -120,6 +132,12 @@ export default async function CorporateTenantBillingPage({
           · {billingPeriodLabel(period)}
         </Text>
       </div>
+
+      <CorporateBackfillAction
+        corporateId={corporateId}
+        bookingsCount={unattributed.length}
+        amountKobo={unattributedAmountKobo}
+      />
 
       <div className="pk-stat-grid">
         <div className="pk-stat-card">
