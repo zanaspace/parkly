@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import {
   AlertTriangleIcon,
   AuditIcon,
+  BuildingIcon,
   DashboardIcon,
   FinanceIcon,
   KybIcon,
@@ -18,6 +19,7 @@ export function AdminNav({
   canReadAudit,
   canReadBookings,
   canReadFinance = false,
+  canReadCorporate = false,
   canManageIncidents = false,
   canManageSettings = false,
   canReadPrivacy = false,
@@ -25,6 +27,7 @@ export function AdminNav({
   canReadAudit: boolean;
   canReadBookings: boolean;
   canReadFinance?: boolean;
+  canReadCorporate?: boolean;
   canManageIncidents?: boolean;
   canManageSettings?: boolean;
   canReadPrivacy?: boolean;
@@ -43,6 +46,9 @@ export function AdminNav({
       : []),
     ...(canReadFinance
       ? [{ href: '/finance', label: 'Finance & Recon', icon: FinanceIcon, exact: false }]
+      : []),
+    ...(canReadCorporate
+      ? [{ href: '/corporate', label: 'Corporate Billing', icon: BuildingIcon, exact: false }]
       : []),
     ...(canReadPrivacy
       ? [{ href: '/privacy', label: 'Privacy', icon: ShieldIcon, exact: false }]

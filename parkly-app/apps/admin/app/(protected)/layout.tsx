@@ -13,6 +13,8 @@ const AUDIT_READERS = new Set(['ADMIN_COMPLIANCE', 'SUPER_ADMIN']);
 const BOOKING_READERS = new Set(['ADMIN_SUPPORT', 'ADMIN_OPS', 'ADMIN_FINANCE', 'SUPER_ADMIN']);
 // Mirrors the API's `reconciliation:read` rule.
 const FINANCE_READERS = new Set(['ADMIN_FINANCE', 'SUPER_ADMIN']);
+// Mirrors the API's `corporate:billing:read` rule.
+const CORPORATE_READERS = new Set(['ADMIN_FINANCE', 'ADMIN_OPS', 'SUPER_ADMIN']);
 
 /** Everything in (protected) needs an admin role and a completed MFA check (FR-AUTH-004). */
 export default async function ProtectedLayout({ children }: { children: ReactNode }) {
@@ -20,6 +22,7 @@ export default async function ProtectedLayout({ children }: { children: ReactNod
   const canReadAudit = me.roles.some((r) => AUDIT_READERS.has(r.role));
   const canReadBookings = me.roles.some((r) => BOOKING_READERS.has(r.role));
   const canReadFinance = me.roles.some((r) => FINANCE_READERS.has(r.role));
+  const canReadCorporate = me.roles.some((r) => CORPORATE_READERS.has(r.role));
   const canWorkIncidents = canManageIncidents(me.roles);
   const canWorkSettings = canManageSettings(me.roles);
   const canWorkPrivacy = canReadDataRequests(me.roles);
@@ -43,6 +46,7 @@ export default async function ProtectedLayout({ children }: { children: ReactNod
             canReadAudit={canReadAudit}
             canReadBookings={canReadBookings}
             canReadFinance={canReadFinance}
+            canReadCorporate={canReadCorporate}
             canManageIncidents={canWorkIncidents}
             canManageSettings={canWorkSettings}
             canReadPrivacy={canWorkPrivacy}
