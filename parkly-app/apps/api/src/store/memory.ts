@@ -1553,6 +1553,32 @@ export class MemoryStore implements Store {
         .filter((m) => m.corporateId === corporateId && m.isActive)
         .map((m) => ({ ...m }));
     },
+    listMembersWithDetails: async (corporateId) => {
+      const members = Array.from(this.corporateMemberRows.values())
+        .filter((m) => m.corporateId === corporateId && m.isActive)
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+
+      return members.map((m) => {
+        const user = this.userRows.get(m.userId);
+        const driverName = user
+          ? [user.firstName, user.lastName].filter(Boolean).join(' ').trim()
+          : '';
+        const costCenter = m.costCenterId
+          ? this.corporateCostCenterRows.get(m.costCenterId)
+          : undefined;
+        return {
+          id: m.id,
+          userId: m.userId,
+          driverName:
+            driverName || (m.workEmail ? m.workEmail.split('@')[0] : null) || 'Corporate Staff',
+          workEmail: m.workEmail,
+          role: m.role,
+          costCenterName: costCenter?.name ?? null,
+          isActive: m.isActive,
+          createdAt: m.createdAt.toISOString(),
+        };
+      });
+    },
     findMember: async (corporateId, userId) => {
       const member = Array.from(this.corporateMemberRows.values()).find(
         (m) => m.corporateId === corporateId && m.userId === userId && m.isActive,

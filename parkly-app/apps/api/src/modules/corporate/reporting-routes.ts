@@ -2,7 +2,11 @@ import { createRoute, OpenAPIHono, z } from '@hono/zod-openapi';
 import type { AppDeps } from '../../app.js';
 import type { AuthEnv } from '../../auth/context.js';
 import { ApiError } from '../../lib/errors.js';
-import { CorporateBookingItemSchema, CorporateFinanceSummarySchema } from '@parkly/contracts';
+import {
+  CorporateBookingItemSchema,
+  CorporateFinanceSummarySchema,
+  ListCorporateMembersResponseSchema,
+} from '@parkly/contracts';
 
 const json = <T>(schema: T) => ({ content: { 'application/json': { schema } } });
 
@@ -61,6 +65,27 @@ export const GetCorporateFinanceRoute = createRoute({
     200: {
       description: 'Consolidated finance summary',
       ...json(CorporateFinanceSummarySchema),
+    },
+    404: {
+      description: 'Tenant not found',
+    },
+  },
+});
+
+export const ListCorporateMembersRoute = createRoute({
+  method: 'get',
+  path: '/corp/{slug}/members',
+  tags: ['corporate'],
+  summary: 'Staff directory: members linked via work-email, CSV roster or domain auto-match',
+  request: {
+    params: z.object({
+      slug: z.string().min(1),
+    }),
+  },
+  responses: {
+    200: {
+      description: 'Corporate staff directory',
+      ...json(ListCorporateMembersResponseSchema),
     },
     404: {
       description: 'Tenant not found',
@@ -151,6 +176,18 @@ export function corporateReportingRoutes(deps: AppDeps) {
 
     const finance = await deps.store.corporate.getFinanceSummary(tenant.account.id, period);
     return c.json(finance, 200);
+  });
+
+  app.openapi(ListCorporateMembersRoute, async (c) => {
+    const { slug } = c.req.valid('param');
+
+    const tenant = await resolveOrEnsureTenant(deps, slug);
+    if (!tenant) {
+      throw new ApiError('NOT_FOUND', `Corporate tenant '${slug}' not found`);
+    }
+
+    const members = await deps.store.corporate.listMembersWithDetails(tenant.account.id);
+    return c.json({ members, total: members.length }, 200);
   });
 
   return app;

@@ -99,6 +99,38 @@ export const UpdateCorporateProfileRequestSchema = z.object({
 });
 export type UpdateCorporateProfileRequest = z.infer<typeof UpdateCorporateProfileRequestSchema>;
 
+export const CorporateMemberRoleSchema = z.enum([
+  'CORP_ADMIN',
+  'HR_MANAGER',
+  'FLEET_DISPATCHER',
+  'SECURITY_GUARD',
+  'EMPLOYEE',
+]);
+export type CorporateMemberRole = z.infer<typeof CorporateMemberRoleSchema>;
+
+/**
+ * A regular staff member linked to the tenant via work-email verification, CSV roster upload,
+ * or email-domain auto-match (the mobile app's "dual-profile" flow) — distinct from the
+ * join-code-based Field & Fleet Driver Directory, which is a separate roster.
+ */
+export const CorporateMemberDetailSchema = z.object({
+  id: z.string(),
+  userId: z.string(),
+  driverName: z.string(),
+  workEmail: z.string().nullable(),
+  role: CorporateMemberRoleSchema,
+  costCenterName: z.string().nullable(),
+  isActive: z.boolean(),
+  createdAt: z.string(),
+});
+export type CorporateMemberDetail = z.infer<typeof CorporateMemberDetailSchema>;
+
+export const ListCorporateMembersResponseSchema = z.object({
+  members: z.array(CorporateMemberDetailSchema),
+  total: z.number().int(),
+});
+export type ListCorporateMembersResponse = z.infer<typeof ListCorporateMembersResponseSchema>;
+
 export const CorporateFleetDriverSchema = z.object({
   id: z.string(),
   corporateId: z.string(),
