@@ -7,10 +7,12 @@ import type {
   CorporateBookingStatus,
   CorporateCostCenterSummary,
   CorporateFinanceSummary,
+  CorporateTenantBillingSummary,
 } from '@parkly/contracts';
 import type { CorporateBookingRow } from './types.js';
 
-const { corporateBookings, bookings, lots, users, corporateCostCenters } = schema;
+const { corporateBookings, corporateAccounts, bookings, lots, users, corporateCostCenters } =
+  schema;
 
 export function currentBillingPeriod(d: Date = new Date()): string {
   return d.toISOString().slice(0, 7);
@@ -230,5 +232,142 @@ export async function getCorporateFinanceSummary(
     totalBookings: bookingRows.length,
     activeDrivers: uniqueDrivers.size,
     costCenterBreakdown,
+  };
+}
+
+/** Every active corporate tenant's accrual/invoiced/paid rollup for one billing period (admin console). */
+export async function listCorporateTenantBillingSummaries(
+  db: Db,
+  billingPeriod?: string,
+): Promise<CorporateTenantBillingSummary[]> {
+  const period = billingPeriod ?? currentBillingPeriod();
+
+  const accounts = await db
+    .select()
+    .from(corporateAccounts)
+    .where(eq(corporateAccounts.isActive, true));
+  if (accounts.length === 0) return [];
+
+  const periodBookings = await db
+    .select({
+      corporateId: corporateBookings.corporateId,
+      driverUserId: corporateBookings.driverUserId,
+      amountKobo: corporateBookings.amountKobo,
+      vatKobo: corporateBookings.vatKobo,
+      status: corporateBookings.status,
+      createdAt: corporateBookings.createdAt,
+    })
+    .from(corporateBookings)
+    .where(eq(corporateBookings.billingPeriod, period));
+
+  type Bucket = {
+    accruedCount: number;
+    accruedAmountKobo: number;
+    invoicedCount: number;
+    invoicedAmountKobo: number;
+    paidCount: number;
+    paidAmountKobo: number;
+    drivers: Set<string>;
+    lastBookingAt: Date | null;
+  };
+  const byTenant = new Map<string, Bucket>();
+
+  for (const b of periodBookings) {
+    const bucket = byTenant.get(b.corporateId) ?? {
+      accruedCount: 0,
+      accruedAmountKobo: 0,
+      invoicedCount: 0,
+      invoicedAmountKobo: 0,
+      paidCount: 0,
+      paidAmountKobo: 0,
+      drivers: new Set<string>(),
+      lastBookingAt: null,
+    };
+    const total = b.amountKobo + b.vatKobo;
+    bucket.drivers.add(b.driverUserId);
+    if (!bucket.lastBookingAt || b.createdAt > bucket.lastBookingAt) {
+      bucket.lastBookingAt = b.createdAt;
+    }
+    if (b.status === 'ACCRUED') {
+      bucket.accruedCount += 1;
+      bucket.accruedAmountKobo += total;
+    } else if (b.status === 'INVOICED') {
+      bucket.invoicedCount += 1;
+      bucket.invoicedAmountKobo += total;
+    } else {
+      bucket.paidCount += 1;
+      bucket.paidAmountKobo += total;
+    }
+    byTenant.set(b.corporateId, bucket);
+  }
+
+  return accounts
+    .map((a) => {
+      const bucket = byTenant.get(a.id);
+      return {
+        corporateId: a.id,
+        slug: a.slug,
+        legalName: a.legalName,
+        billingTier: a.billingTier,
+        isActive: a.isActive,
+        billingPeriod: period,
+        accruedCount: bucket?.accruedCount ?? 0,
+        accruedAmountKobo: bucket?.accruedAmountKobo ?? 0,
+        invoicedCount: bucket?.invoicedCount ?? 0,
+        invoicedAmountKobo: bucket?.invoicedAmountKobo ?? 0,
+        paidCount: bucket?.paidCount ?? 0,
+        paidAmountKobo: bucket?.paidAmountKobo ?? 0,
+        activeDrivers: bucket?.drivers.size ?? 0,
+        lastBookingAt: bucket?.lastBookingAt ? bucket.lastBookingAt.toISOString() : null,
+      };
+    })
+    .sort((a, b) => b.accruedAmountKobo - a.accruedAmountKobo);
+}
+
+/** Bulk-transitions a tenant's ACCRUED bookings for a period to INVOICED; returns what moved. */
+export async function markCorporateBookingsInvoiced(
+  db: Db,
+  corporateId: string,
+  billingPeriod: string,
+): Promise<{ count: number; amountKobo: number }> {
+  const rows = await db
+    .update(corporateBookings)
+    .set({ status: 'INVOICED' })
+    .where(
+      and(
+        eq(corporateBookings.corporateId, corporateId),
+        eq(corporateBookings.billingPeriod, billingPeriod),
+        eq(corporateBookings.status, 'ACCRUED'),
+      ),
+    )
+    .returning({ amountKobo: corporateBookings.amountKobo, vatKobo: corporateBookings.vatKobo });
+
+  return {
+    count: rows.length,
+    amountKobo: rows.reduce((sum, r) => sum + r.amountKobo + r.vatKobo, 0),
+  };
+}
+
+/** Bulk-transitions a tenant's INVOICED bookings for a period to PAID; returns what moved. */
+export async function markCorporateBookingsPaid(
+  db: Db,
+  corporateId: string,
+  billingPeriod: string,
+): Promise<{ count: number; amountKobo: number }> {
+  const rows = await db
+    .update(corporateBookings)
+    .set({ status: 'PAID' })
+    .where(
+      and(
+        eq(corporateBookings.corporateId, corporateId),
+        eq(corporateBookings.billingPeriod, billingPeriod),
+        eq(corporateBookings.status, 'INVOICED'),
+      ),
+    )
+    .returning({ amountKobo: corporateBookings.amountKobo, vatKobo: corporateBookings.vatKobo });
+
+  return {
+    count: rows.length,
+    amountKobo: rows.reduce((sum, r) => sum + r.amountKobo + r.vatKobo, 0),
   };
 }

@@ -30,6 +30,7 @@ const OP_A = randomUUID();
 const OP_B = randomUUID();
 const TARGET_USER = randomUUID();
 const LOT_A = randomUUID();
+const CORP_A = randomUUID();
 /** Ids that don't exist: the answer shows the role gate, then "not found". */
 const NO_BOOKING = randomUUID();
 const NO_LOT = randomUUID();
@@ -603,6 +604,31 @@ MATRIX.push(
     route: 'GET /v1/admin/operators/{operatorId}/kyb-documents/{documentId}/url',
     expect: only(['ADMIN_OPS', 'ADMIN_COMPLIANCE', 'SUPER_ADMIN'], 404, 403),
   },
+  // Internal corporate billing visibility (Sprint CORP-05 admin MVP): who booked, what accrued.
+  {
+    method: 'GET',
+    path: '/v1/admin/corporate/tenants',
+    route: 'GET /v1/admin/corporate/tenants',
+    expect: only(['ADMIN_FINANCE', 'ADMIN_OPS', 'SUPER_ADMIN'], 200, 403),
+  },
+  {
+    method: 'GET',
+    path: `/v1/admin/corporate/tenants/${CORP_A}/bookings`,
+    route: 'GET /v1/admin/corporate/tenants/{corporateId}/bookings',
+    expect: only(['ADMIN_FINANCE', 'ADMIN_OPS', 'SUPER_ADMIN'], 200, 403),
+  },
+  {
+    method: 'GET',
+    path: `/v1/admin/corporate/tenants/${NO_BOOKING}/bookings`,
+    route: 'GET /v1/admin/corporate/tenants/{corporateId}/bookings (unknown tenant)',
+    expect: only(['ADMIN_FINANCE', 'ADMIN_OPS', 'SUPER_ADMIN'], 404, 403),
+  },
+  {
+    method: 'GET',
+    path: `/v1/admin/corporate/tenants/${CORP_A}/finance`,
+    route: 'GET /v1/admin/corporate/tenants/{corporateId}/finance',
+    expect: only(['ADMIN_FINANCE', 'ADMIN_OPS', 'SUPER_ADMIN'], 200, 403),
+  },
 );
 
 /** Endpoints covered by dedicated tests instead (public, write-only or per-user resources). */
@@ -710,6 +736,11 @@ const COVERED_ELSEWHERE = new Set([
   'POST /v1/corp/work-email/verify-otp',
   'GET /v1/corp/{slug}/bookings',
   'GET /v1/corp/{slug}/finance',
+  // corporate:billing:invoice (ADMIN_FINANCE/SUPER_ADMIN); each call consumes the ACCRUED/
+  // INVOICED rows it moves, so replaying the same row per-role here would desync after the
+  // first allowed call: corporate/admin-billing.spec
+  'POST /v1/admin/corporate/tenants/{corporateId}/invoice',
+  'POST /v1/admin/corporate/tenants/{corporateId}/mark-paid',
 ]);
 
 describe('RBAC matrix', () => {
@@ -766,6 +797,21 @@ describe('RBAC matrix', () => {
     maxHoldMinutes: 180,
     version: 1,
     createdAt: new Date('2026-10-21T00:00:00Z'),
+  });
+  w.store.corporateAccountRows.set(CORP_A, {
+    id: CORP_A,
+    slug: 'rbac-matrix-corp',
+    legalName: 'RBAC Matrix Test Corp',
+    cacRcNumber: 'RC-TEST-0001',
+    industry: 'Testing',
+    headOfficeAddress: 'Victoria Island, Lagos',
+    primaryContactName: 'Test Admin',
+    primaryContactEmail: 'admin@rbac-matrix-corp.test',
+    primaryContactPhone: '+2348000000000',
+    billingTier: 'STANDARD',
+    isActive: true,
+    createdAt: new Date('2026-10-21T00:00:00Z'),
+    updatedAt: new Date('2026-10-21T00:00:00Z'),
   });
 
   for (const row of MATRIX) {

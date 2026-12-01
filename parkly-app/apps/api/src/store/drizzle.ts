@@ -63,6 +63,9 @@ import { drizzlePasses } from './drizzle-passes.js';
 import {
   getCorporateFinanceSummary,
   listCorporateBookings,
+  listCorporateTenantBillingSummaries,
+  markCorporateBookingsInvoiced,
+  markCorporateBookingsPaid,
   recordCorporateBooking,
 } from './drizzle-corporate.js';
 
@@ -1745,6 +1748,13 @@ export function drizzleStore(db: Db): Store {
     },
 
     corporate: {
+      async findById(id: string) {
+        const [account] = await db
+          .select()
+          .from(corporateAccounts)
+          .where(eq(corporateAccounts.id, id));
+        return (account as CorporateAccountRow) ?? null;
+      },
       async findBySlug(slug: string) {
         const [account] = await db
           .select()
@@ -2200,6 +2210,12 @@ export function drizzleStore(db: Db): Store {
       listBookings: (corporateId, options) => listCorporateBookings(db, corporateId, options),
       getFinanceSummary: (corporateId, billingPeriod) =>
         getCorporateFinanceSummary(db, corporateId, billingPeriod),
+      listTenantBillingSummaries: (billingPeriod) =>
+        listCorporateTenantBillingSummaries(db, billingPeriod),
+      markBookingsInvoiced: (corporateId, billingPeriod) =>
+        markCorporateBookingsInvoiced(db, corporateId, billingPeriod),
+      markBookingsPaid: (corporateId, billingPeriod) =>
+        markCorporateBookingsPaid(db, corporateId, billingPeriod),
     },
   };
 }

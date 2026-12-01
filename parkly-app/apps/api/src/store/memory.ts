@@ -1429,6 +1429,10 @@ export class MemoryStore implements Store {
   };
 
   corporate: Store['corporate'] = {
+    findById: async (id) => {
+      const account = this.corporateAccountRows.get(id);
+      return account ? { ...account } : null;
+    },
     findBySlug: async (slug) => {
       const account = Array.from(this.corporateAccountRows.values()).find(
         (a) => a.slug === slug && a.isActive,
@@ -1892,6 +1896,106 @@ export class MemoryStore implements Store {
         activeDrivers: uniqueDrivers.size,
         costCenterBreakdown,
       };
+    },
+    listTenantBillingSummaries: async (billingPeriod) => {
+      const period = billingPeriod ?? new Date().toISOString().slice(0, 7);
+      const accounts = Array.from(this.corporateAccountRows.values()).filter((a) => a.isActive);
+
+      type Bucket = {
+        accruedCount: number;
+        accruedAmountKobo: number;
+        invoicedCount: number;
+        invoicedAmountKobo: number;
+        paidCount: number;
+        paidAmountKobo: number;
+        drivers: Set<string>;
+        lastBookingAt: Date | null;
+      };
+      const byTenant = new Map<string, Bucket>();
+
+      for (const b of this.corporateBookingRows.values()) {
+        if (b.billingPeriod !== period) continue;
+        const bucket = byTenant.get(b.corporateId) ?? {
+          accruedCount: 0,
+          accruedAmountKobo: 0,
+          invoicedCount: 0,
+          invoicedAmountKobo: 0,
+          paidCount: 0,
+          paidAmountKobo: 0,
+          drivers: new Set<string>(),
+          lastBookingAt: null,
+        };
+        const total = b.amountKobo + b.vatKobo;
+        bucket.drivers.add(b.driverUserId);
+        if (!bucket.lastBookingAt || b.createdAt > bucket.lastBookingAt) {
+          bucket.lastBookingAt = b.createdAt;
+        }
+        if (b.status === 'ACCRUED') {
+          bucket.accruedCount += 1;
+          bucket.accruedAmountKobo += total;
+        } else if (b.status === 'INVOICED') {
+          bucket.invoicedCount += 1;
+          bucket.invoicedAmountKobo += total;
+        } else {
+          bucket.paidCount += 1;
+          bucket.paidAmountKobo += total;
+        }
+        byTenant.set(b.corporateId, bucket);
+      }
+
+      return accounts
+        .map((a) => {
+          const bucket = byTenant.get(a.id);
+          return {
+            corporateId: a.id,
+            slug: a.slug,
+            legalName: a.legalName,
+            billingTier: a.billingTier,
+            isActive: a.isActive,
+            billingPeriod: period,
+            accruedCount: bucket?.accruedCount ?? 0,
+            accruedAmountKobo: bucket?.accruedAmountKobo ?? 0,
+            invoicedCount: bucket?.invoicedCount ?? 0,
+            invoicedAmountKobo: bucket?.invoicedAmountKobo ?? 0,
+            paidCount: bucket?.paidCount ?? 0,
+            paidAmountKobo: bucket?.paidAmountKobo ?? 0,
+            activeDrivers: bucket?.drivers.size ?? 0,
+            lastBookingAt: bucket?.lastBookingAt ? bucket.lastBookingAt.toISOString() : null,
+          };
+        })
+        .sort((a, b) => b.accruedAmountKobo - a.accruedAmountKobo);
+    },
+    markBookingsInvoiced: async (corporateId, billingPeriod) => {
+      let count = 0;
+      let amountKobo = 0;
+      for (const b of this.corporateBookingRows.values()) {
+        if (
+          b.corporateId === corporateId &&
+          b.billingPeriod === billingPeriod &&
+          b.status === 'ACCRUED'
+        ) {
+          b.status = 'INVOICED';
+          count += 1;
+          amountKobo += b.amountKobo + b.vatKobo;
+        }
+      }
+      return { count, amountKobo };
+    },
+    markBookingsPaid: async (corporateId, billingPeriod) => {
+      let count = 0;
+      let amountKobo = 0;
+      for (const b of this.corporateBookingRows.values()) {
+        if (
+          b.corporateId === corporateId &&
+          b.billingPeriod === billingPeriod &&
+          b.status === 'INVOICED'
+        ) {
+          b.status = 'PAID';
+          count += 1;
+          amountKobo += b.amountKobo + b.vatKobo;
+        }
+      }
+      return { count, amountKobo };
     },
   };
 

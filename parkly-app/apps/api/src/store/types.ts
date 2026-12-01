@@ -2,6 +2,7 @@ import type {
   CorporateBookingItem,
   CorporateBookingStatus,
   CorporateFinanceSummary,
+  CorporateTenantBillingSummary,
   MonthlyStatement,
   OperatorEarningsReport,
   PlatformEarningsReport,
@@ -1794,6 +1795,7 @@ export type Store = {
     expire(id: string, at: Date): Promise<boolean>;
   };
   corporate: {
+    findById(id: string): Promise<CorporateAccountRow | null>;
     findBySlug(slug: string): Promise<CorporateTenantDetails | null>;
     findBySubdomain(subdomain: string): Promise<CorporateTenantDetails | null>;
     findByDomain(domain: string): Promise<CorporateTenantDetails | null>;
@@ -1925,6 +1927,18 @@ export type Store = {
       corporateId: string,
       billingPeriod?: string,
     ): Promise<CorporateFinanceSummary>;
+    /** Every active tenant's accrual/invoiced/paid rollup for a billing period (admin console). */
+    listTenantBillingSummaries(billingPeriod?: string): Promise<CorporateTenantBillingSummary[]>;
+    /** Bulk-transitions a tenant's ACCRUED bookings for a period to INVOICED. */
+    markBookingsInvoiced(
+      corporateId: string,
+      billingPeriod: string,
+    ): Promise<{ count: number; amountKobo: number }>;
+    /** Bulk-transitions a tenant's INVOICED bookings for a period to PAID. */
+    markBookingsPaid(
+      corporateId: string,
+      billingPeriod: string,
+    ): Promise<{ count: number; amountKobo: number }>;
   };
 };
 
