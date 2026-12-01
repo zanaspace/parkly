@@ -1377,6 +1377,69 @@ describe('Overstay Payment (FR-BOOK-008, doc 02 §4)', () => {
     expect(session?.overstayStatus).toBe('PAID');
   });
 
+  it('bills a corporate-sponsored booking’s overstay to the employer, never the driver', async () => {
+    const t = await setup();
+    const driver = await t.newDriver();
+
+    const employer = await t.store.corporate.createAccount({
+      slug: 'sellytichq',
+      legalName: 'Sellyticshq Inc',
+      cacRcNumber: 'RC777777',
+      industry: 'Technology',
+      headOfficeAddress: 'Victoria Island, Lagos',
+      primaryContactName: 'Corp Admin',
+      primaryContactEmail: 'admin@sellytichq.com',
+      primaryContactPhone: '+2348030001122',
+    });
+    await t.store.corporate.addMember({ corporateId: employer.id, userId: driver.id });
+
+    const created = (
+      await t.book(driver, randomUUID(), { corporate: true, corporateCompany: 'Sellyticshq' })
+    ).body as unknown as Created;
+    expect(created.payment).toMatchObject({ status: 'SUCCEEDED' });
+
+    const [beforeOverstay] = await t.store.corporate.listBookings(employer.id, {});
+    const baseAmountKobo = beforeOverstay?.amountKobo ?? 0;
+
+    const sessionId = randomUUID();
+    t.store.attending.sessionRows.push({
+      id: sessionId,
+      bookingId: created.booking.id,
+      lotId: t.lot.id,
+      plateNorm: 'LND123AB',
+      checkInAt: new Date(START),
+      checkOutAt: new Date(new Date(END).getTime() + 45 * 60_000),
+      overstayMinutes: 35,
+      overstayAmountKobo: 37_500,
+      overstayStatus: 'DUE',
+      flags: [],
+    });
+
+    const payRes = await t.call('POST', `/v1/bookings/${created.booking.id}/overstay/pay`, {
+      as: driver.id,
+      headers: { 'idempotency-key': randomUUID() },
+    });
+    expect(payRes.status).toBe(200);
+    const body = payRes.body as { payment: { status: string; authorizationUrl: string | null } };
+    // Settled immediately: no checkout link, nothing for the driver to pay.
+    expect(body.payment).toMatchObject({ status: 'SUCCEEDED', authorizationUrl: null });
+
+    const session = await t.store.attend.sessionByBooking(created.booking.id);
+    expect(session?.overstayStatus).toBe('PAID');
+
+    const [corpBooking] = await t.store.corporate.listBookings(employer.id, {});
+    expect(corpBooking).toMatchObject({
+      bookingId: created.booking.id,
+      amountKobo: baseAmountKobo + 37_500,
+      status: 'ACCRUED',
+    });
+
+    expect(t.store.auditRows.at(-1)).toMatchObject({
+      action: 'corporate.overstay_billed',
+      entityId: employer.id,
+    });
+  });
+
   it('exposes entrance landmark, location coordinates, area, and operator phone on booking.lot', async () => {
     const t = await setup();
     const opRow = t.store.operatorRows.get(t.operatorId);

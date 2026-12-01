@@ -45,6 +45,7 @@ import { checkVerifiedDriverGate } from '@parkly/domain/verification';
 import { v7 as uuidv7 } from 'uuid';
 import type { AppDeps } from '../../app.js';
 import { authenticate, authorize, loadActor, type AuthEnv } from '../../auth/context.js';
+import { audit } from '../../lib/audit.js';
 import { ApiError } from '../../lib/errors.js';
 import { idempotent } from '../../lib/idempotency.js';
 import { qrTickets } from '../../lib/qr-tickets.js';
@@ -1464,6 +1465,55 @@ export function bookingRoutes(deps: AppDeps) {
         const owed = session?.overstayStatus === 'DUE' || session?.overstayStatus === 'UNPAID';
         if (!session || !owed || session.overstayAmountKobo <= 0) {
           throw new ApiError('OVERSTAY_NOT_DUE', 'No overstay payment is due for this booking');
+        }
+
+        // A booking originally sponsored by an employer keeps that promise for an overstay too:
+        // the charge is added to the company's bill, never the driver's card.
+        const attribution = await deps.store.corporate.chargeOverstayToEmployer(
+          booking.id,
+          session.overstayAmountKobo,
+        );
+        if (attribution) {
+          const corpLot = await lotOf(booking.lotId);
+          const corpPayout = await deps.store.payoutAccounts.find(corpLot.operatorId);
+          const corpSubaccountCode =
+            corpPayout?.status === 'ACTIVE' ? corpPayout.providerSubaccountCode : null;
+          const corpCommissionKobo = mulDivRoundHalfUp(
+            session.overstayAmountKobo,
+            booking.commissionBps,
+            10_000,
+          );
+          const paymentId = uuidv7();
+          await deps.store.payments.create(
+            {
+              id: paymentId,
+              payerUserId: actor.userId,
+              bookingId: booking.id,
+              kind: 'OVERSTAY',
+              provider: deps.payments.name === 'paystack' ? 'PAYSTACK' : 'FAKE',
+              amountKobo: session.overstayAmountKobo,
+              platformAmountKobo: corpCommissionKobo,
+              operatorAmountKobo: session.overstayAmountKobo - corpCommissionKobo,
+              operatorId: corpLot.operatorId,
+              subaccountCode: corpSubaccountCode,
+            },
+            now,
+          );
+          const settled = await settleCorporateBooking(deps, paymentId, session.overstayAmountKobo);
+          await audit(c, deps, {
+            action: 'corporate.overstay_billed',
+            entityType: 'corporate_account',
+            entityId: attribution.corporateId,
+            after: { bookingId: booking.id, overstayAmountKobo: session.overstayAmountKobo },
+          });
+          return c.json(
+            {
+              payment: toCheckout(settled.payment, booking),
+              overstayMinutes: session.overstayMinutes,
+              amountKobo: session.overstayAmountKobo,
+            },
+            200,
+          );
         }
 
         // One open checkout per overstay: a second tap or tab gets the same one (gap review P-7).

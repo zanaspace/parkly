@@ -62,6 +62,7 @@ import { drizzleBookings } from './drizzle-bookings.js';
 import { drizzlePasses } from './drizzle-passes.js';
 import {
   backfillCorporateMemberBookings,
+  chargeOverstayToEmployer,
   findUnattributedCorporateMemberBookings,
   getCorporateFinanceSummary,
   listCorporateBookings,
@@ -2211,6 +2212,8 @@ export function drizzleStore(db: Db): Store {
         return row as CorporateFleetDriverRow;
       },
       recordBooking: (data) => recordCorporateBooking(db, data),
+      chargeOverstayToEmployer: (bookingId, overstayAmountKobo) =>
+        chargeOverstayToEmployer(db, bookingId, overstayAmountKobo),
       listBookings: (corporateId, options) => listCorporateBookings(db, corporateId, options),
       getFinanceSummary: (corporateId, billingPeriod) =>
         getCorporateFinanceSummary(db, corporateId, billingPeriod),

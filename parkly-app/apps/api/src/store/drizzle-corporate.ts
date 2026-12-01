@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import type { Db } from '@parkly/db';
 import { schema } from '@parkly/db';
@@ -69,6 +69,30 @@ export async function recordCorporateBooking(
     .returning();
 
   return row as CorporateBookingRow;
+}
+
+/**
+ * If this booking was already attributed to an employer, adds an overstay charge to that same
+ * row instead of leaving it to be billed to the driver, reopening it to ACCRUED if it had
+ * already been invoiced or paid.
+ */
+export async function chargeOverstayToEmployer(
+  db: Db,
+  bookingId: string,
+  overstayAmountKobo: number,
+): Promise<CorporateBookingRow | null> {
+  const incrementVatKobo = Math.round(overstayAmountKobo * 0.075);
+  const [row] = await db
+    .update(corporateBookings)
+    .set({
+      amountKobo: sql`${corporateBookings.amountKobo} + ${overstayAmountKobo}`,
+      vatKobo: sql`${corporateBookings.vatKobo} + ${incrementVatKobo}`,
+      status: 'ACCRUED',
+    })
+    .where(eq(corporateBookings.bookingId, bookingId))
+    .returning();
+
+  return (row as CorporateBookingRow) ?? null;
 }
 
 export async function listCorporateBookings(
