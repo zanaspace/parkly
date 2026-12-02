@@ -25,6 +25,7 @@ import {
   type BookingExtension,
   type Checkout,
   type CreateBookingResponse,
+  type EmployerBillingDeclined,
 } from '@parkly/contracts';
 import { checkSearchWindow, extensionWindow, isOpenDuring } from '@parkly/domain/availability';
 import {
@@ -45,6 +46,7 @@ import { checkVerifiedDriverGate } from '@parkly/domain/verification';
 import { v7 as uuidv7 } from 'uuid';
 import type { AppDeps } from '../../app.js';
 import { authenticate, authorize, loadActor, type AuthEnv } from '../../auth/context.js';
+import { audit } from '../../lib/audit.js';
 import { ApiError } from '../../lib/errors.js';
 import { idempotent } from '../../lib/idempotency.js';
 import { qrTickets } from '../../lib/qr-tickets.js';
@@ -475,48 +477,58 @@ export function bookingRoutes(deps: AppDeps) {
       }
     }
 
+    let corporateBilling: {
+      tenantId: string;
+      companyName: string | null;
+      costCenterId: string | null;
+      workEmail: string | null;
+    } | null = null;
+    let employerBillingDeclined: EmployerBillingDeclined | null = null;
+
     if (body.corporate) {
-      const settled = await settleCorporateBooking(deps, paymentId, split.amountKobo);
       try {
         let corporateTenantId: string | null = null;
-        let costCenterId: string | null = null;
-        let workEmail: string | null = null;
         let companyName = body.corporateCompany ?? null;
 
-        const cleanCompany = (body.corporateCompany ?? 'Corporate Fleet').trim();
-        let slugCandidate = cleanCompany.toLowerCase().replace(/[^a-z0-9-]/g, '') || 'sellyticshq';
-
-        // 1. Direct match on slug
-        let directMatch = await deps.store.corporate.findBySlug(slugCandidate);
-
-        // 2. Common aliases
-        if (!directMatch) {
-          if (slugCandidate.includes('sellytichq') || slugCandidate.includes('sellyticshq')) {
-            directMatch =
-              (await deps.store.corporate.findBySlug('sellytichq')) ??
-              (await deps.store.corporate.findBySlug('sellyticshq'));
-          } else if (slugCandidate.includes('cicod')) {
-            directMatch =
-              (await deps.store.corporate.findBySlug('cicodcrm')) ??
-              (await deps.store.corporate.findBySlug('cicod'));
+        // 1. The driver's own verified corporate membership always wins. It must never be
+        //    overridden by a free-text company name the client happened to send — otherwise a
+        //    driver who is actually linked to their real employer can get silently attributed
+        //    to a different (or auto-provisioned demo/duplicate) tenant, and the real company's
+        //    dashboard never sees the charge.
+        const userTenants = await deps.store.corporate.findTenantsForUser(driverId);
+        const membershipTenant = userTenants[0];
+        if (membershipTenant) {
+          const tenantMatch = await deps.store.corporate.findBySlug(membershipTenant.slug);
+          if (tenantMatch) {
+            corporateTenantId = tenantMatch.account.id;
+            companyName = tenantMatch.account.legalName;
           }
         }
 
-        if (directMatch) {
-          corporateTenantId = directMatch.account.id;
-          companyName = directMatch.account.legalName;
-        }
+        const cleanCompany = (body.corporateCompany ?? 'Corporate Fleet').trim();
+        const slugCandidate =
+          cleanCompany.toLowerCase().replace(/[^a-z0-9-]/g, '') || 'sellyticshq';
 
-        // 3. User's memberships
+        // 2. Direct match on slug (only reached for a driver with no existing membership)
         if (!corporateTenantId) {
-          const userTenants = await deps.store.corporate.findTenantsForUser(driverId);
-          const first = userTenants[0];
-          if (first) {
-            const tenantMatch = await deps.store.corporate.findBySlug(first.slug);
-            if (tenantMatch) {
-              corporateTenantId = tenantMatch.account.id;
-              companyName = tenantMatch.account.legalName;
+          let directMatch = await deps.store.corporate.findBySlug(slugCandidate);
+
+          // 3. Common aliases
+          if (!directMatch) {
+            if (slugCandidate.includes('sellytichq') || slugCandidate.includes('sellyticshq')) {
+              directMatch =
+                (await deps.store.corporate.findBySlug('sellytichq')) ??
+                (await deps.store.corporate.findBySlug('sellyticshq'));
+            } else if (slugCandidate.includes('cicod')) {
+              directMatch =
+                (await deps.store.corporate.findBySlug('cicodcrm')) ??
+                (await deps.store.corporate.findBySlug('cicod'));
             }
+          }
+
+          if (directMatch) {
+            corporateTenantId = directMatch.account.id;
+            companyName = directMatch.account.legalName;
           }
         }
 
@@ -548,27 +560,66 @@ export function bookingRoutes(deps: AppDeps) {
           companyName = autoAccount.legalName;
         }
 
-        if (corporateTenantId) {
+        // Gate: a suspended tenant, one past its credit limit, or one with an overdue invoice
+        // never gets a new ₦0-to-driver corporate booking — it falls back to the normal
+        // driver-paid checkout below instead, same as a booking with no corporate attribution.
+        const eligibility = await deps.store.corporate.getBillingEligibility(
+          corporateTenantId,
+          split.amountKobo,
+          now,
+        );
+        if (eligibility.eligible) {
           const member = await deps.store.corporate.findMember(corporateTenantId, driverId);
-          costCenterId = member?.costCenterId ?? null;
-          workEmail = member?.workEmail ?? null;
-          const vatKobo = Math.round(split.amountKobo * 0.075);
-
-          await deps.store.corporate.recordBooking({
-            corporateId: corporateTenantId,
-            bookingId,
-            driverUserId: driverId,
-            costCenterId,
-            workEmail,
-            companyName: companyName ?? 'Corporate Account',
-            amountKobo: split.amountKobo,
-            serviceFeeKobo: q.serviceFeeKobo,
-            vatKobo,
-          });
+          corporateBilling = {
+            tenantId: corporateTenantId,
+            companyName,
+            costCenterId: member?.costCenterId ?? null,
+            workEmail: member?.workEmail ?? null,
+          };
+        } else {
+          employerBillingDeclined = eligibility.reason ? { reason: eligibility.reason } : null;
+          deps.logger.info(
+            {
+              event: 'booking.corporate_billing_declined',
+              bookingId,
+              corporateTenantId,
+              reason: eligibility.reason,
+            },
+            'corporate billing unavailable for this tenant; falling back to driver-paid checkout',
+          );
         }
       } catch (attribErr) {
-        deps.logger.warn(
+        // Resolving which employer (if any) owns this booking failed before anything was
+        // settled — fall back to the driver-paid checkout below rather than either dropping the
+        // booking or billing an unverified employer.
+        deps.logger.error(
           { err: attribErr, bookingId },
+          'Failed to resolve corporate billing attribution; falling back to driver-paid checkout',
+        );
+      }
+    }
+
+    if (corporateBilling) {
+      const settled = await settleCorporateBooking(deps, paymentId, split.amountKobo);
+      try {
+        const vatKobo = Math.round(split.amountKobo * 0.075);
+        await deps.store.corporate.recordBooking({
+          corporateId: corporateBilling.tenantId,
+          bookingId,
+          driverUserId: driverId,
+          costCenterId: corporateBilling.costCenterId,
+          workEmail: corporateBilling.workEmail,
+          companyName: corporateBilling.companyName ?? 'Corporate Account',
+          amountKobo: split.amountKobo,
+          serviceFeeKobo: q.serviceFeeKobo,
+          vatKobo,
+        });
+      } catch (recordErr) {
+        // The booking and payment already succeeded; a billing-attribution failure must not
+        // undo that. But it silently drops a company's charge, so it's an error, not a warning
+        // — the admin "unattributed bookings" backfill is the recovery path for this booking.
+        deps.logger.error(
+          { err: recordErr, bookingId },
           'Failed to record corporate booking attribution',
         );
       }
@@ -590,9 +641,12 @@ export function bookingRoutes(deps: AppDeps) {
           driverVerified: Boolean(driver?.isVerifiedDriver),
         }),
         payment: toCheckout(settled.payment, settled.booking),
+        employerBillingDeclined: null,
       };
     }
 
+    // Also reached when `body.corporate` was never set, or when corporate billing above was
+    // declined (suspended tenant, over its credit limit, or an overdue invoice).
     let payment: PaymentRow;
     try {
       const checkout = await deps.payments.initialize({
@@ -619,6 +673,7 @@ export function bookingRoutes(deps: AppDeps) {
         driverVerified: Boolean(driver?.isVerifiedDriver),
       }),
       payment: toCheckout(payment, held.booking),
+      employerBillingDeclined,
     };
   }
 
@@ -1458,6 +1513,84 @@ export function bookingRoutes(deps: AppDeps) {
           throw new ApiError('OVERSTAY_NOT_DUE', 'No overstay payment is due for this booking');
         }
 
+        // A booking originally sponsored by an employer keeps that promise for an overstay too:
+        // the charge is added to the company's bill, never the driver's card — unless that
+        // employer is now suspended, over its credit limit, or has an overdue invoice, in which
+        // case this overstay falls back to the driver-paid flow below instead.
+        const existingAttribution = await deps.store.corporate.findBookingAttribution(booking.id);
+        const overstayEligibility = existingAttribution
+          ? await deps.store.corporate.getBillingEligibility(
+              existingAttribution.corporateId,
+              session.overstayAmountKobo,
+              now,
+            )
+          : null;
+        let employerBillingDeclined: EmployerBillingDeclined | null = null;
+        if (existingAttribution && !overstayEligibility?.eligible) {
+          employerBillingDeclined = overstayEligibility?.reason
+            ? { reason: overstayEligibility.reason }
+            : null;
+          deps.logger.info(
+            {
+              event: 'booking.corporate_overstay_declined',
+              bookingId: booking.id,
+              corporateId: existingAttribution.corporateId,
+              reason: overstayEligibility?.reason,
+            },
+            'corporate billing unavailable for this overstay; falling back to driver-paid checkout',
+          );
+        }
+        const attribution =
+          existingAttribution && overstayEligibility?.eligible
+            ? await deps.store.corporate.chargeOverstayToEmployer(
+                booking.id,
+                session.overstayAmountKobo,
+              )
+            : null;
+        if (attribution) {
+          const corpLot = await lotOf(booking.lotId);
+          const corpPayout = await deps.store.payoutAccounts.find(corpLot.operatorId);
+          const corpSubaccountCode =
+            corpPayout?.status === 'ACTIVE' ? corpPayout.providerSubaccountCode : null;
+          const corpCommissionKobo = mulDivRoundHalfUp(
+            session.overstayAmountKobo,
+            booking.commissionBps,
+            10_000,
+          );
+          const paymentId = uuidv7();
+          await deps.store.payments.create(
+            {
+              id: paymentId,
+              payerUserId: actor.userId,
+              bookingId: booking.id,
+              kind: 'OVERSTAY',
+              provider: deps.payments.name === 'paystack' ? 'PAYSTACK' : 'FAKE',
+              amountKobo: session.overstayAmountKobo,
+              platformAmountKobo: corpCommissionKobo,
+              operatorAmountKobo: session.overstayAmountKobo - corpCommissionKobo,
+              operatorId: corpLot.operatorId,
+              subaccountCode: corpSubaccountCode,
+            },
+            now,
+          );
+          const settled = await settleCorporateBooking(deps, paymentId, session.overstayAmountKobo);
+          await audit(c, deps, {
+            action: 'corporate.overstay_billed',
+            entityType: 'corporate_account',
+            entityId: attribution.corporateId,
+            after: { bookingId: booking.id, overstayAmountKobo: session.overstayAmountKobo },
+          });
+          return c.json(
+            {
+              payment: toCheckout(settled.payment, booking),
+              overstayMinutes: session.overstayMinutes,
+              amountKobo: session.overstayAmountKobo,
+              employerBillingDeclined: null,
+            },
+            200,
+          );
+        }
+
         // One open checkout per overstay: a second tap or tab gets the same one (gap review P-7).
         const openCheckout = async () =>
           (await deps.store.payments.listForBooking(booking.id)).find(
@@ -1473,6 +1606,7 @@ export function bookingRoutes(deps: AppDeps) {
               payment: toCheckout(payment, booking),
               overstayMinutes: session.overstayMinutes,
               amountKobo: session.overstayAmountKobo,
+              employerBillingDeclined,
             },
             200,
           );

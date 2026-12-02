@@ -17490,6 +17490,26 @@
                         "authorizationUrl",
                         "expiresAt"
                       ]
+                    },
+                    "employerBillingDeclined": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "reason": {
+                          "type": "string",
+                          "enum": [
+                            "MANUAL",
+                            "OVERDUE_INVOICE",
+                            "CREDIT_LIMIT_EXCEEDED"
+                          ]
+                        }
+                      },
+                      "default": null,
+                      "required": [
+                        "reason"
+                      ]
                     }
                   },
                   "required": [
@@ -21255,6 +21275,26 @@
                     },
                     "amountKobo": {
                       "type": "integer"
+                    },
+                    "employerBillingDeclined": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "reason": {
+                          "type": "string",
+                          "enum": [
+                            "MANUAL",
+                            "OVERDUE_INVOICE",
+                            "CREDIT_LIMIT_EXCEEDED"
+                          ]
+                        }
+                      },
+                      "default": null,
+                      "required": [
+                        "reason"
+                      ]
                     }
                   },
                   "required": [
@@ -26931,6 +26971,1205 @@
                     "totalBookings",
                     "activeDrivers",
                     "costCenterBreakdown"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tenant not found"
+          }
+        }
+      }
+    },
+    "/v1/corp/{slug}/members": {
+      "get": {
+        "tags": [
+          "corporate"
+        ],
+        "summary": "Staff directory: members linked via work-email, CSV roster or domain auto-match",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "slug",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Corporate staff directory",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "members": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "userId": {
+                            "type": "string"
+                          },
+                          "driverName": {
+                            "type": "string"
+                          },
+                          "workEmail": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "role": {
+                            "type": "string",
+                            "enum": [
+                              "CORP_ADMIN",
+                              "HR_MANAGER",
+                              "FLEET_DISPATCHER",
+                              "SECURITY_GUARD",
+                              "EMPLOYEE"
+                            ]
+                          },
+                          "costCenterName": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "isActive": {
+                            "type": "boolean"
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "userId",
+                          "driverName",
+                          "workEmail",
+                          "role",
+                          "costCenterName",
+                          "isActive",
+                          "createdAt"
+                        ]
+                      }
+                    },
+                    "total": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "members",
+                    "total"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tenant not found"
+          }
+        }
+      }
+    },
+    "/v1/admin/corporate/tenants": {
+      "get": {
+        "tags": [
+          "admin",
+          "corporate"
+        ],
+        "summary": "Every corporate tenant's billing-period rollup",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}(-\\d{2})?$"
+            },
+            "required": false,
+            "name": "period",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Corporate tenant billing summaries",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "billingPeriod": {
+                      "type": "string"
+                    },
+                    "tenants": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "corporateId": {
+                            "type": "string"
+                          },
+                          "slug": {
+                            "type": "string"
+                          },
+                          "legalName": {
+                            "type": "string"
+                          },
+                          "billingTier": {
+                            "type": "string"
+                          },
+                          "isActive": {
+                            "type": "boolean"
+                          },
+                          "billingPeriod": {
+                            "type": "string"
+                          },
+                          "accruedCount": {
+                            "type": "integer"
+                          },
+                          "accruedAmountKobo": {
+                            "type": "integer"
+                          },
+                          "invoicedCount": {
+                            "type": "integer"
+                          },
+                          "invoicedAmountKobo": {
+                            "type": "integer"
+                          },
+                          "paidCount": {
+                            "type": "integer"
+                          },
+                          "paidAmountKobo": {
+                            "type": "integer"
+                          },
+                          "activeDrivers": {
+                            "type": "integer"
+                          },
+                          "lastBookingAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "billingCycleDays": {
+                            "type": "integer"
+                          },
+                          "paymentTermsDays": {
+                            "type": "integer"
+                          },
+                          "creditLimitKobo": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "outstandingKobo": {
+                            "type": "integer"
+                          },
+                          "isSuspended": {
+                            "type": "boolean"
+                          },
+                          "suspensionReason": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "MANUAL",
+                              "OVERDUE_INVOICE",
+                              "CREDIT_LIMIT_EXCEEDED",
+                              null
+                            ]
+                          }
+                        },
+                        "required": [
+                          "corporateId",
+                          "slug",
+                          "legalName",
+                          "billingTier",
+                          "isActive",
+                          "billingPeriod",
+                          "accruedCount",
+                          "accruedAmountKobo",
+                          "invoicedCount",
+                          "invoicedAmountKobo",
+                          "paidCount",
+                          "paidAmountKobo",
+                          "activeDrivers",
+                          "lastBookingAt",
+                          "billingCycleDays",
+                          "paymentTermsDays",
+                          "creditLimitKobo",
+                          "outstandingKobo",
+                          "isSuspended",
+                          "suspensionReason"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "billingPeriod",
+                    "tenants"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/corporate/tenants/{corporateId}/bookings": {
+      "get": {
+        "tags": [
+          "admin",
+          "corporate"
+        ],
+        "summary": "Itemized bookings for one corporate tenant: who booked and what it cost",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "corporateId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "default": 0
+            },
+            "required": false,
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ACCRUED",
+                "INVOICED",
+                "PAID"
+              ]
+            },
+            "required": false,
+            "name": "status",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}(-\\d{2})?$"
+            },
+            "required": false,
+            "name": "period",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Corporate bookings list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "bookings": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "corporateId": {
+                            "type": "string"
+                          },
+                          "bookingId": {
+                            "type": "string"
+                          },
+                          "driverUserId": {
+                            "type": "string"
+                          },
+                          "costCenterId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "workEmail": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "companyName": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "amountKobo": {
+                            "type": "integer"
+                          },
+                          "serviceFeeKobo": {
+                            "type": "integer"
+                          },
+                          "vatKobo": {
+                            "type": "integer"
+                          },
+                          "billingPeriod": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "ACCRUED",
+                              "INVOICED",
+                              "PAID"
+                            ]
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          },
+                          "bookingCode": {
+                            "type": "string"
+                          },
+                          "lotName": {
+                            "type": "string"
+                          },
+                          "product": {
+                            "type": "string"
+                          },
+                          "startsAt": {
+                            "type": "string"
+                          },
+                          "endsAt": {
+                            "type": "string"
+                          },
+                          "driverName": {
+                            "type": "string"
+                          },
+                          "vehiclePlate": {
+                            "type": "string"
+                          },
+                          "costCenterName": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "corporateId",
+                          "bookingId",
+                          "driverUserId",
+                          "amountKobo",
+                          "serviceFeeKobo",
+                          "vatKobo",
+                          "billingPeriod",
+                          "status",
+                          "createdAt"
+                        ]
+                      }
+                    },
+                    "total": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "bookings",
+                    "total"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tenant not found"
+          }
+        }
+      }
+    },
+    "/v1/admin/corporate/tenants/{corporateId}/finance": {
+      "get": {
+        "tags": [
+          "admin",
+          "corporate"
+        ],
+        "summary": "Consolidated charge and VAT summary for one corporate tenant",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "corporateId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}(-\\d{2})?$"
+            },
+            "required": false,
+            "name": "period",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Finance summary",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "billingPeriod": {
+                      "type": "string"
+                    },
+                    "totalSpendKobo": {
+                      "type": "integer"
+                    },
+                    "subtotalKobo": {
+                      "type": "integer"
+                    },
+                    "serviceFeeKobo": {
+                      "type": "integer"
+                    },
+                    "vatKobo": {
+                      "type": "integer"
+                    },
+                    "totalBookings": {
+                      "type": "integer"
+                    },
+                    "activeDrivers": {
+                      "type": "integer"
+                    },
+                    "costCenterBreakdown": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "costCenterId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "code": {
+                            "type": "string"
+                          },
+                          "totalSpendKobo": {
+                            "type": "integer"
+                          },
+                          "bookingCount": {
+                            "type": "integer"
+                          },
+                          "monthlyBudgetKobo": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "costCenterId",
+                          "name",
+                          "code",
+                          "totalSpendKobo",
+                          "bookingCount"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "billingPeriod",
+                    "totalSpendKobo",
+                    "subtotalKobo",
+                    "serviceFeeKobo",
+                    "vatKobo",
+                    "totalBookings",
+                    "activeDrivers",
+                    "costCenterBreakdown"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tenant not found"
+          }
+        }
+      }
+    },
+    "/v1/admin/corporate/tenants/{corporateId}/unattributed": {
+      "get": {
+        "tags": [
+          "admin",
+          "corporate"
+        ],
+        "summary": "Bookings by this tenant's linked drivers that were never charged to it",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "corporateId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Unattributed bookings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "bookings": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "bookingId": {
+                            "type": "string"
+                          },
+                          "driverUserId": {
+                            "type": "string"
+                          },
+                          "driverName": {
+                            "type": "string"
+                          },
+                          "workEmail": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "vehiclePlate": {
+                            "type": "string"
+                          },
+                          "lotName": {
+                            "type": "string"
+                          },
+                          "bookingCode": {
+                            "type": "string"
+                          },
+                          "startsAt": {
+                            "type": "string"
+                          },
+                          "endsAt": {
+                            "type": "string"
+                          },
+                          "priceKobo": {
+                            "type": "integer"
+                          },
+                          "serviceFeeKobo": {
+                            "type": "integer"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "bookingId",
+                          "driverUserId",
+                          "driverName",
+                          "priceKobo",
+                          "serviceFeeKobo",
+                          "status",
+                          "createdAt"
+                        ]
+                      }
+                    },
+                    "total": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "bookings",
+                    "total"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tenant not found"
+          }
+        }
+      }
+    },
+    "/v1/admin/corporate/tenants/{corporateId}/backfill": {
+      "post": {
+        "tags": [
+          "admin",
+          "corporate"
+        ],
+        "summary": "Attribute a tenant's linked drivers' missed bookings to it, ACCRUED",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "corporateId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bookings backfilled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "corporateId": {
+                      "type": "string"
+                    },
+                    "bookingsBackfilled": {
+                      "type": "integer"
+                    },
+                    "amountKobo": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "corporateId",
+                    "bookingsBackfilled",
+                    "amountKobo"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tenant not found"
+          },
+          "409": {
+            "description": "Nothing to backfill"
+          }
+        }
+      }
+    },
+    "/v1/admin/corporate/tenants/{corporateId}/invoice": {
+      "post": {
+        "tags": [
+          "admin",
+          "corporate"
+        ],
+        "summary": "Mark a tenant's accrued bookings for a billing period as invoiced",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "corporateId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "billingPeriod": {
+                    "type": "string",
+                    "pattern": "^\\d{4}-\\d{2}(-\\d{2})?$"
+                  }
+                },
+                "required": [
+                  "billingPeriod"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Bookings invoiced",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "corporateId": {
+                      "type": "string"
+                    },
+                    "billingPeriod": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "ACCRUED",
+                        "INVOICED",
+                        "PAID"
+                      ]
+                    },
+                    "invoiceReference": {
+                      "type": "string"
+                    },
+                    "bookingsUpdated": {
+                      "type": "integer"
+                    },
+                    "amountKobo": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "corporateId",
+                    "billingPeriod",
+                    "status",
+                    "bookingsUpdated",
+                    "amountKobo"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tenant not found"
+          },
+          "409": {
+            "description": "Nothing accrued for that period"
+          }
+        }
+      }
+    },
+    "/v1/admin/corporate/tenants/{corporateId}/mark-paid": {
+      "post": {
+        "tags": [
+          "admin",
+          "corporate"
+        ],
+        "summary": "Mark a tenant's invoiced bookings for a billing period as paid",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "corporateId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "billingPeriod": {
+                    "type": "string",
+                    "pattern": "^\\d{4}-\\d{2}(-\\d{2})?$"
+                  }
+                },
+                "required": [
+                  "billingPeriod"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Bookings marked paid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "corporateId": {
+                      "type": "string"
+                    },
+                    "billingPeriod": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "ACCRUED",
+                        "INVOICED",
+                        "PAID"
+                      ]
+                    },
+                    "invoiceReference": {
+                      "type": "string"
+                    },
+                    "bookingsUpdated": {
+                      "type": "integer"
+                    },
+                    "amountKobo": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "corporateId",
+                    "billingPeriod",
+                    "status",
+                    "bookingsUpdated",
+                    "amountKobo"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tenant not found"
+          },
+          "409": {
+            "description": "Nothing invoiced for that period"
+          }
+        }
+      }
+    },
+    "/v1/admin/corporate/tenants/{corporateId}/billing-settings": {
+      "patch": {
+        "tags": [
+          "admin",
+          "corporate"
+        ],
+        "summary": "Set a tenant's billing cycle length, payment terms and/or credit limit",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "corporateId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "billingCycleDays": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 365
+                  },
+                  "paymentTermsDays": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 365
+                  },
+                  "creditLimitKobo": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "exclusiveMinimum": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Billing settings updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "corporateId": {
+                      "type": "string"
+                    },
+                    "billingCycleDays": {
+                      "type": "integer"
+                    },
+                    "paymentTermsDays": {
+                      "type": "integer"
+                    },
+                    "creditLimitKobo": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "isSuspended": {
+                      "type": "boolean"
+                    },
+                    "suspensionReason": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "MANUAL",
+                        "OVERDUE_INVOICE",
+                        "CREDIT_LIMIT_EXCEEDED",
+                        null
+                      ]
+                    }
+                  },
+                  "required": [
+                    "corporateId",
+                    "billingCycleDays",
+                    "paymentTermsDays",
+                    "creditLimitKobo",
+                    "isSuspended",
+                    "suspensionReason"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tenant not found"
+          }
+        }
+      }
+    },
+    "/v1/admin/corporate/tenants/{corporateId}/suspend": {
+      "post": {
+        "tags": [
+          "admin",
+          "corporate"
+        ],
+        "summary": "Suspend corporate billing for a tenant (no new employer-billed bookings)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "corporateId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 200
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Billing suspended",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "corporateId": {
+                      "type": "string"
+                    },
+                    "billingCycleDays": {
+                      "type": "integer"
+                    },
+                    "paymentTermsDays": {
+                      "type": "integer"
+                    },
+                    "creditLimitKobo": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "isSuspended": {
+                      "type": "boolean"
+                    },
+                    "suspensionReason": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "MANUAL",
+                        "OVERDUE_INVOICE",
+                        "CREDIT_LIMIT_EXCEEDED",
+                        null
+                      ]
+                    }
+                  },
+                  "required": [
+                    "corporateId",
+                    "billingCycleDays",
+                    "paymentTermsDays",
+                    "creditLimitKobo",
+                    "isSuspended",
+                    "suspensionReason"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tenant not found"
+          }
+        }
+      }
+    },
+    "/v1/admin/corporate/tenants/{corporateId}/reactivate": {
+      "post": {
+        "tags": [
+          "admin",
+          "corporate"
+        ],
+        "summary": "Clear a tenant's billing suspension",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "corporateId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Billing reactivated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "corporateId": {
+                      "type": "string"
+                    },
+                    "billingCycleDays": {
+                      "type": "integer"
+                    },
+                    "paymentTermsDays": {
+                      "type": "integer"
+                    },
+                    "creditLimitKobo": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "isSuspended": {
+                      "type": "boolean"
+                    },
+                    "suspensionReason": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "MANUAL",
+                        "OVERDUE_INVOICE",
+                        "CREDIT_LIMIT_EXCEEDED",
+                        null
+                      ]
+                    }
+                  },
+                  "required": [
+                    "corporateId",
+                    "billingCycleDays",
+                    "paymentTermsDays",
+                    "creditLimitKobo",
+                    "isSuspended",
+                    "suspensionReason"
                   ]
                 }
               }

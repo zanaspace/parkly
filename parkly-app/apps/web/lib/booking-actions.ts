@@ -226,6 +226,8 @@ export type PayOverstayResult = {
   ok: boolean;
   message?: string;
   authorizationUrl?: string | null;
+  /** ADR 0025: set when this charge couldn't go to the driver's employer and fell back to them. */
+  employerBillingDeclinedReason?: string | null;
 };
 
 /** Initiates checkout for unpaid overstay fees. */
@@ -249,6 +251,7 @@ export async function payOverstay(bookingId: string): Promise<PayOverstayResult>
     return {
       ok: true,
       authorizationUrl: response.payment?.authorizationUrl ?? null,
+      employerBillingDeclinedReason: response.employerBillingDeclined?.reason ?? null,
     };
   } catch (err) {
     const msg = err instanceof ApiProblem ? MESSAGES[err.code] || message(err) : message(err);

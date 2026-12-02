@@ -91,4 +91,48 @@ describe('Corporate Bookings & Finance Reporting API (Sprint CORP-05)', () => {
     expect(financeBody.totalBookings).toBe(2);
     expect(financeBody.activeDrivers).toBe(1);
   });
+
+  it('lists the staff directory for members linked via work-email/CSV/domain-match', async () => {
+    const w = world();
+
+    const account = await w.store.corporate.createAccount({
+      slug: 'sellytichq',
+      legalName: 'Sellyticshq Inc',
+      cacRcNumber: 'RC777777',
+      industry: 'Technology',
+      headOfficeAddress: 'Victoria Island, Lagos',
+      primaryContactName: 'Corp Admin',
+      primaryContactEmail: 'admin@sellytichq.com',
+      primaryContactPhone: '+2348030001122',
+    });
+
+    const userId = w.user([{ role: 'DRIVER', operatorId: null }], 'Oluwaseun');
+    const userRow = w.store.userRows.get(userId);
+    if (userRow) userRow.lastName = 'Adeleye';
+
+    await w.store.corporate.addMember({
+      corporateId: account.id,
+      userId,
+      workEmail: 'oluwaseun.adeleye@sellytichq.com',
+    });
+
+    const res = await w.call('GET', '/v1/corp/sellytichq/members');
+    expect(res.status).toBe(200);
+    const body = res.body as {
+      members: Array<{
+        driverName: string;
+        workEmail: string;
+        role: string;
+        isActive: boolean;
+      }>;
+      total: number;
+    };
+    expect(body.total).toBe(1);
+    expect(body.members[0]).toMatchObject({
+      driverName: 'Oluwaseun Adeleye',
+      workEmail: 'oluwaseun.adeleye@sellytichq.com',
+      role: 'EMPLOYEE',
+      isActive: true,
+    });
+  });
 });

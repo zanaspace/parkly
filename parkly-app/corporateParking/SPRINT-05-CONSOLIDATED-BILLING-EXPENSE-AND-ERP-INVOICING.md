@@ -34,6 +34,40 @@ Sprint CORP-05 automates corporate financial accounting. Instead of hundreds of 
 
 ---
 
+## 1a. Delivered: Admin Billing Visibility MVP (ahead of the full pipeline below)
+
+Before this sprint's automated monthly PDF/ERP pipeline existed, Parkly's own ops and finance
+staff had **no way to see** that a corporate-sponsored booking had happened, who made it, or what
+the employer owed — only the tenant's own self-serve `/finance` page (reporting-routes.ts) showed
+that, and only for itself. The following closes that specific gap using the `corporate_bookings`
+table and its `ACCRUED → INVOICED → PAID` status that already existed:
+
+- `GET /v1/admin/corporate/tenants` — every active tenant's accrued/invoiced/paid rollup for a
+  billing period, who's driving usage, and when they last booked.
+- `GET /v1/admin/corporate/tenants/{corporateId}/bookings` — itemized, who-booked detail (driver,
+  work email, plate, lot, cost center, amount, VAT, status).
+- `GET /v1/admin/corporate/tenants/{corporateId}/finance` — the same consolidated summary the
+  tenant's own `/finance` page sees.
+- `POST /v1/admin/corporate/tenants/{corporateId}/invoice` / `.../mark-paid` — bulk-transitions a
+  billing period's bookings, audited, gated to `ADMIN_FINANCE`/`SUPER_ADMIN` (read access also
+  allows `ADMIN_OPS`).
+- Admin console: `apps/admin/app/(protected)/corporate/` — tenant list + per-tenant drill-down with
+  the invoice/mark-paid actions.
+
+**Not delivered by this MVP** (still exactly what Section 2–4 below describe): the
+`corporate_invoices` / `corporate_cost_center_budgets` tables, a persisted invoice number or PDF,
+the scheduled monthly billing run, budget-threshold alerts, and the ERP export engine. "Invoiced"
+today is a bulk status flip with a computed reference string (`PKL-CORP-<SLUG>-<PERIOD>`), not a
+stored invoice record — building the `corporate_invoices` table is the natural next step so that
+reference, its due date and its PDF persist independently of the underlying bookings.
+
+Also flagged, out of scope for this change: the tenant-facing `/v1/corp/{slug}/bookings` and
+`/v1/corp/{slug}/finance` routes have no authentication today — any caller who knows a company
+slug can read that company's accrued charges. That predates this work and needs its own fix once
+corporate-tenant sign-in exists.
+
+---
+
 ## 2. Detailed Technical Specifications
 
 ### 2.1 Corporate Billing Schema (`packages/db/src/schema/corporate_billing.ts`)

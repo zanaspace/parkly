@@ -61,9 +61,22 @@ import { drizzleSupport } from './drizzle-support.js';
 import { drizzleBookings } from './drizzle-bookings.js';
 import { drizzlePasses } from './drizzle-passes.js';
 import {
+  backfillCorporateMemberBookings,
+  chargeOverstayToEmployer,
+  findCorporateBookingAttribution,
+  findUnattributedCorporateMemberBookings,
+  getCorporateBillingEligibility,
   getCorporateFinanceSummary,
   listCorporateBookings,
+  listCorporateMembersWithDetails,
+  listCorporateTenantBillingSummaries,
+  markCorporateBookingsInvoiced,
+  markCorporateBookingsPaid,
+  NEW_TENANT_DEFAULT_CYCLE_DAYS,
+  reactivateCorporateBilling,
   recordCorporateBooking,
+  suspendCorporateBilling,
+  updateCorporateBillingSettings,
 } from './drizzle-corporate.js';
 
 const {
@@ -1745,6 +1758,13 @@ export function drizzleStore(db: Db): Store {
     },
 
     corporate: {
+      async findById(id: string) {
+        const [account] = await db
+          .select()
+          .from(corporateAccounts)
+          .where(eq(corporateAccounts.id, id));
+        return (account as CorporateAccountRow) ?? null;
+      },
       async findBySlug(slug: string) {
         const [account] = await db
           .select()
@@ -1845,6 +1865,11 @@ export function drizzleStore(db: Db): Store {
             primaryContactPhone: data.primaryContactPhone,
             billingTier: data.billingTier ?? 'STANDARD',
             isActive: true,
+            // New tenants default to a shorter cycle than legacy calendar-month billing (0);
+            // existing tenants are untouched since this only runs on insert.
+            billingCycleDays: data.billingCycleDays ?? NEW_TENANT_DEFAULT_CYCLE_DAYS,
+            ...(data.paymentTermsDays !== undefined && { paymentTermsDays: data.paymentTermsDays }),
+            ...(data.creditLimitKobo !== undefined && { creditLimitKobo: data.creditLimitKobo }),
           })
           .returning();
         return row as CorporateAccountRow;
@@ -1912,6 +1937,7 @@ export function drizzleStore(db: Db): Store {
           );
         return rows as CorporateMemberRow[];
       },
+      listMembersWithDetails: (corporateId) => listCorporateMembersWithDetails(db, corporateId),
       async findMember(corporateId, userId) {
         const [row] = await db
           .select()
@@ -2197,9 +2223,28 @@ export function drizzleStore(db: Db): Store {
         return row as CorporateFleetDriverRow;
       },
       recordBooking: (data) => recordCorporateBooking(db, data),
+      findBookingAttribution: (bookingId) => findCorporateBookingAttribution(db, bookingId),
+      chargeOverstayToEmployer: (bookingId, overstayAmountKobo) =>
+        chargeOverstayToEmployer(db, bookingId, overstayAmountKobo),
       listBookings: (corporateId, options) => listCorporateBookings(db, corporateId, options),
       getFinanceSummary: (corporateId, billingPeriod) =>
         getCorporateFinanceSummary(db, corporateId, billingPeriod),
+      listTenantBillingSummaries: (billingPeriod) =>
+        listCorporateTenantBillingSummaries(db, billingPeriod),
+      markBookingsInvoiced: (corporateId, billingPeriod) =>
+        markCorporateBookingsInvoiced(db, corporateId, billingPeriod),
+      markBookingsPaid: (corporateId, billingPeriod) =>
+        markCorporateBookingsPaid(db, corporateId, billingPeriod),
+      findUnattributedMemberBookings: (corporateId) =>
+        findUnattributedCorporateMemberBookings(db, corporateId),
+      backfillMemberBookings: (corporateId, companyName) =>
+        backfillCorporateMemberBookings(db, corporateId, companyName),
+      updateBillingSettings: (corporateId, patch) =>
+        updateCorporateBillingSettings(db, corporateId, patch),
+      suspendBilling: (corporateId, reason) => suspendCorporateBilling(db, corporateId, reason),
+      reactivateBilling: (corporateId) => reactivateCorporateBilling(db, corporateId),
+      getBillingEligibility: (corporateId, incomingAmountKobo, at) =>
+        getCorporateBillingEligibility(db, corporateId, incomingAmountKobo, at),
     },
   };
 }

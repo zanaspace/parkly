@@ -6,9 +6,10 @@ import Link from 'next/link';
 import type { ResolvedTenant } from '../../data/corporate-tenant';
 import { CorporateDriversRoster } from './corporate-drivers-roster';
 import { CorporateProfileForm } from './corporate-profile-form';
+import { CorporateStaffRoster } from './corporate-staff-roster';
 
 export function CorporateSettingsView({ tenant, slug }: { tenant: ResolvedTenant; slug: string }) {
-  const [activeTab, setActiveTab] = useState<'profile' | 'drivers'>('profile');
+  const [activeTab, setActiveTab] = useState<'profile' | 'drivers' | 'staff'>('profile');
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.75rem' }}>
@@ -101,14 +102,35 @@ export function CorporateSettingsView({ tenant, slug }: { tenant: ResolvedTenant
           >
             🚚 Field Driver Roster & WhatsApp
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'staff'}
+            onClick={() => setActiveTab('staff')}
+            style={{
+              padding: '0.5rem 1rem',
+              borderRadius: '6px',
+              fontSize: '0.875rem',
+              fontWeight: 600,
+              cursor: 'pointer',
+              border: 'none',
+              background: activeTab === 'staff' ? tenant.primaryColor : 'transparent',
+              color: activeTab === 'staff' ? '#FFFFFF' : 'var(--pk-color-text-secondary)',
+              transition: 'background 0.15s ease',
+            }}
+          >
+            👥 Staff & Employees
+          </button>
         </div>
       </div>
 
       {/* Active Tab Content */}
       {activeTab === 'profile' ? (
         <CorporateProfileForm tenant={tenant} slug={slug} />
-      ) : (
+      ) : activeTab === 'drivers' ? (
         <CorporateDriversRoster tenant={tenant} slug={slug} />
+      ) : (
+        <CorporateStaffRoster tenant={tenant} slug={slug} />
       )}
     </div>
   );

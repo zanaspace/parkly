@@ -99,6 +99,38 @@ export const UpdateCorporateProfileRequestSchema = z.object({
 });
 export type UpdateCorporateProfileRequest = z.infer<typeof UpdateCorporateProfileRequestSchema>;
 
+export const CorporateMemberRoleSchema = z.enum([
+  'CORP_ADMIN',
+  'HR_MANAGER',
+  'FLEET_DISPATCHER',
+  'SECURITY_GUARD',
+  'EMPLOYEE',
+]);
+export type CorporateMemberRole = z.infer<typeof CorporateMemberRoleSchema>;
+
+/**
+ * A regular staff member linked to the tenant via work-email verification, CSV roster upload,
+ * or email-domain auto-match (the mobile app's "dual-profile" flow) — distinct from the
+ * join-code-based Field & Fleet Driver Directory, which is a separate roster.
+ */
+export const CorporateMemberDetailSchema = z.object({
+  id: z.string(),
+  userId: z.string(),
+  driverName: z.string(),
+  workEmail: z.string().nullable(),
+  role: CorporateMemberRoleSchema,
+  costCenterName: z.string().nullable(),
+  isActive: z.boolean(),
+  createdAt: z.string(),
+});
+export type CorporateMemberDetail = z.infer<typeof CorporateMemberDetailSchema>;
+
+export const ListCorporateMembersResponseSchema = z.object({
+  members: z.array(CorporateMemberDetailSchema),
+  total: z.number().int(),
+});
+export type ListCorporateMembersResponse = z.infer<typeof ListCorporateMembersResponseSchema>;
+
 export const CorporateFleetDriverSchema = z.object({
   id: z.string(),
   corporateId: z.string(),
@@ -219,3 +251,133 @@ export const CorporateFinanceSummarySchema = z.object({
   costCenterBreakdown: z.array(CorporateCostCenterSummarySchema),
 });
 export type CorporateFinanceSummary = z.infer<typeof CorporateFinanceSummarySchema>;
+
+/**
+ * Internal (Parkly admin) rollup of one corporate tenant's billing-period activity, so ops and
+ * finance can see what has accrued, who is driving usage, and what still needs invoicing
+ * (Sprint CORP-05).
+ */
+export const CorporateBillingSuspensionReasonSchema = z.enum([
+  'MANUAL',
+  'OVERDUE_INVOICE',
+  'CREDIT_LIMIT_EXCEEDED',
+]);
+export type CorporateBillingSuspensionReason = z.infer<
+  typeof CorporateBillingSuspensionReasonSchema
+>;
+
+export const CorporateTenantBillingSummarySchema = z.object({
+  corporateId: z.string(),
+  slug: z.string(),
+  legalName: z.string(),
+  billingTier: z.string(),
+  isActive: z.boolean(),
+  billingPeriod: z.string(),
+  accruedCount: z.number().int(),
+  accruedAmountKobo: z.number().int(),
+  invoicedCount: z.number().int(),
+  invoicedAmountKobo: z.number().int(),
+  paidCount: z.number().int(),
+  paidAmountKobo: z.number().int(),
+  activeDrivers: z.number().int(),
+  lastBookingAt: z.string().nullable(),
+  /** 0 = legacy calendar-month billing; a positive N = a rolling N-day cycle. */
+  billingCycleDays: z.number().int(),
+  paymentTermsDays: z.number().int(),
+  creditLimitKobo: z.number().int().nullable(),
+  /** Total ACCRUED+INVOICED exposure across every period, not just this one. */
+  outstandingKobo: z.number().int(),
+  isSuspended: z.boolean(),
+  suspensionReason: CorporateBillingSuspensionReasonSchema.nullable(),
+});
+export type CorporateTenantBillingSummary = z.infer<typeof CorporateTenantBillingSummarySchema>;
+
+export const UpdateCorporateBillingSettingsRequestSchema = z.object({
+  billingCycleDays: z.number().int().min(0).max(365).optional(),
+  paymentTermsDays: z.number().int().min(0).max(365).optional(),
+  creditLimitKobo: z.number().int().positive().nullable().optional(),
+});
+export type UpdateCorporateBillingSettingsRequest = z.infer<
+  typeof UpdateCorporateBillingSettingsRequestSchema
+>;
+
+export const SuspendCorporateBillingRequestSchema = z.object({
+  reason: z.string().min(2).max(200).optional(),
+});
+export type SuspendCorporateBillingRequest = z.infer<typeof SuspendCorporateBillingRequestSchema>;
+
+export const CorporateBillingSettingsResponseSchema = z.object({
+  corporateId: z.string(),
+  billingCycleDays: z.number().int(),
+  paymentTermsDays: z.number().int(),
+  creditLimitKobo: z.number().int().nullable(),
+  isSuspended: z.boolean(),
+  suspensionReason: CorporateBillingSuspensionReasonSchema.nullable(),
+});
+export type CorporateBillingSettingsResponse = z.infer<
+  typeof CorporateBillingSettingsResponseSchema
+>;
+
+export const ListCorporateTenantBillingResponseSchema = z.object({
+  billingPeriod: z.string(),
+  tenants: z.array(CorporateTenantBillingSummarySchema),
+});
+export type ListCorporateTenantBillingResponse = z.infer<
+  typeof ListCorporateTenantBillingResponseSchema
+>;
+
+export const MarkCorporateBillingRequestSchema = z.object({
+  // 'YYYY-MM' for legacy calendar-month tenants, 'YYYY-MM-DD' (cycle start date) for tenants on
+  // a custom billing cycle.
+  billingPeriod: z.string().regex(/^\d{4}-\d{2}(-\d{2})?$/),
+});
+export type MarkCorporateBillingRequest = z.infer<typeof MarkCorporateBillingRequestSchema>;
+
+export const MarkCorporateBillingResponseSchema = z.object({
+  corporateId: z.string(),
+  billingPeriod: z.string(),
+  status: CorporateBookingStatusSchema,
+  invoiceReference: z.string().optional(),
+  bookingsUpdated: z.number().int(),
+  amountKobo: z.number().int(),
+});
+export type MarkCorporateBillingResponse = z.infer<typeof MarkCorporateBillingResponseSchema>;
+
+/**
+ * A completed/active booking made by a verified member of this corporate tenant that never got
+ * an employer charge recorded — e.g. attribution failed at checkout, or happened before the fix
+ * that made a driver's real membership always win. Surfaced so an admin can backfill it.
+ */
+export const CorporateUnattributedBookingSchema = z.object({
+  bookingId: z.string(),
+  driverUserId: z.string(),
+  driverName: z.string(),
+  workEmail: z.string().nullable().optional(),
+  vehiclePlate: z.string().optional(),
+  lotName: z.string().optional(),
+  bookingCode: z.string().optional(),
+  startsAt: z.string().optional(),
+  endsAt: z.string().optional(),
+  priceKobo: z.number().int(),
+  serviceFeeKobo: z.number().int(),
+  status: z.string(),
+  createdAt: z.string(),
+});
+export type CorporateUnattributedBooking = z.infer<typeof CorporateUnattributedBookingSchema>;
+
+export const ListCorporateUnattributedBookingsResponseSchema = z.object({
+  bookings: z.array(CorporateUnattributedBookingSchema),
+  total: z.number().int(),
+});
+export type ListCorporateUnattributedBookingsResponse = z.infer<
+  typeof ListCorporateUnattributedBookingsResponseSchema
+>;
+
+export const BackfillCorporateBookingsResponseSchema = z.object({
+  corporateId: z.string(),
+  bookingsBackfilled: z.number().int(),
+  amountKobo: z.number().int(),
+});
+export type BackfillCorporateBookingsResponse = z.infer<
+  typeof BackfillCorporateBookingsResponseSchema
+>;

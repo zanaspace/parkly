@@ -253,6 +253,8 @@ flowchart TD
 
 Attendants never collect cash for overstay in MVP. If the driver insists on cash, the attendant records "cash collected offline". Ops reconciles it, and it's reported as leakage.
 
+**Corporate-sponsored stay, employer billing unavailable (ADR 0025):** when the overstay would normally go to the driver's employer but that employer's billing is suspended, over its credit limit, or has an overdue invoice, step 1 inserts an explanatory screen *before* D-20's checkout — "Your company can't be billed for this right now" with the reason in plain language — and only opens the normal Paystack checkout once the driver taps through it. The driver is never sent straight to a payment wall without being told why it's now on them.
+
 ### 1.11 Receipt
 
 - Generated on `COMPLETED`, and on every successful Payment (extension, overstay, pass).

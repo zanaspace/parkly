@@ -7,6 +7,7 @@ import {
   pgEnum,
   pgTable,
   text,
+  timestamp,
   uniqueIndex,
   uuid,
   varchar,
@@ -40,6 +41,15 @@ export const corporateAccounts = pgTable(
     primaryContactPhone: varchar('primary_contact_phone', { length: 30 }).notNull(),
     billingTier: varchar('billing_tier', { length: 50 }).notNull().default('STANDARD'),
     isActive: boolean('is_active').notNull().default(true),
+    // Billing cycle, credit control and suspension (conversation on corp payment risk, 2026-12-02).
+    // 0 = legacy calendar-month billing (every existing tenant keeps this); a positive N = a
+    // rolling N-day cycle anchored at billing_anchor_at, for tenants with negotiated terms.
+    billingCycleDays: integer('billing_cycle_days').notNull().default(0),
+    billingAnchorAt: timestamp('billing_anchor_at', { withTimezone: true }).notNull().defaultNow(),
+    paymentTermsDays: integer('payment_terms_days').notNull().default(7),
+    creditLimitKobo: bigint('credit_limit_kobo', { mode: 'number' }),
+    billingSuspendedAt: timestamp('billing_suspended_at', { withTimezone: true }),
+    billingSuspendedReason: varchar('billing_suspended_reason', { length: 50 }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -210,8 +220,10 @@ export const corporateBookings = pgTable(
     amountKobo: bigint('amount_kobo', { mode: 'number' }).notNull(),
     serviceFeeKobo: bigint('service_fee_kobo', { mode: 'number' }).notNull().default(10000),
     vatKobo: bigint('vat_kobo', { mode: 'number' }).notNull().default(0),
-    billingPeriod: varchar('billing_period', { length: 7 }).notNull(), // '2026-11'
+    // '2026-11' for legacy calendar-month rows, 'YYYY-MM-DD' (cycle start date) going forward.
+    billingPeriod: varchar('billing_period', { length: 10 }).notNull(),
     status: corporateBookingStatusEnum('status').notNull().default('ACCRUED'),
+    invoicedAt: timestamp('invoiced_at', { withTimezone: true }),
     createdAt: createdAt(),
   },
   (t) => [

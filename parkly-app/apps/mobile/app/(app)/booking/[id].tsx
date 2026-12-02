@@ -31,6 +31,13 @@ const EXTEND_DURATIONS = [
   { label: '+2h', minutes: 120 },
 ];
 
+/** Driver-facing copy for ADR 0025 employer-billing decline reasons (FR-BOOK-008). */
+const EMPLOYER_DECLINE_COPY: Record<string, string> = {
+  MANUAL: "your company's parking billing has been paused",
+  OVERDUE_INVOICE: 'your company has an overdue parking invoice with Parkly',
+  CREDIT_LIMIT_EXCEEDED: 'your company has reached its parking spending limit for now',
+};
+
 const CANCEL_REASONS = [
   { id: 'CHANGE_OF_PLANS', label: 'Change of plans' },
   { id: 'FOUND_ALTERNATIVE', label: 'Found other parking' },
@@ -104,6 +111,17 @@ export default function BookingScreen() {
   const [actionLoading, setActionLoading] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  /**
+   * Overstay checkout is ready, but it couldn't be billed to the driver's employer (ADR 0025:
+   * suspended, over its credit limit, or an overdue invoice). Holds the checkout details so we
+   * can explain why *before* sending the driver to pay with their own card, instead of silently
+   * swapping in a normal payment wall.
+   */
+  const [employerDeclineGate, setEmployerDeclineGate] = useState<{
+    reason: string;
+    reference: string;
+    url: string;
+  } | null>(null);
 
   useEffect(() => {
     if (extendOpen && booking) {
@@ -187,11 +205,20 @@ export default function BookingScreen() {
     }
     setActionLoading(true);
     setActionError(null);
+    setEmployerDeclineGate(null);
     try {
       const idempotencyKey = `ovr-${booking.id}-${Date.now()}`;
       const res = await api.payOverstay(booking.id, {}, idempotencyKey);
       setActionLoading(false);
-      if (res.payment.authorizationUrl) {
+      if (res.employerBillingDeclined && res.payment.authorizationUrl) {
+        // Explain why this is now on the driver's own card before opening the payment wall,
+        // instead of silently sending them straight to checkout (ADR 0025).
+        setEmployerDeclineGate({
+          reason: res.employerBillingDeclined.reason,
+          reference: res.payment.reference,
+          url: res.payment.authorizationUrl,
+        });
+      } else if (res.payment.authorizationUrl) {
         router.push({
           pathname: '/pay/[reference]',
           params: {
@@ -208,6 +235,16 @@ export default function BookingScreen() {
       setActionLoading(false);
       setActionError(err instanceof ApiError ? err.message : GENERIC_ERROR_MESSAGE);
     }
+  };
+
+  const handleContinueToPayOverstay = () => {
+    if (!employerDeclineGate || !booking) return;
+    const { reference, url } = employerDeclineGate;
+    setEmployerDeclineGate(null);
+    router.push({
+      pathname: '/pay/[reference]',
+      params: { reference, url, bookingId: booking.id, kind: 'overstay' },
+    });
   };
 
   useEffect(() => {
@@ -607,7 +644,7 @@ export default function BookingScreen() {
                   : `Vehicle exceeded booked stay by ${booking.stay.overstayMinutes} minutes. Check out at the barrier or attendant first to finalize your balance.`}
               </Text>
             </View>
-            {booking.stay.checkedOutAt ? (
+            {employerDeclineGate ? null : booking.stay.checkedOutAt ? (
               <Button
                 label={
                   actionLoading
@@ -635,6 +672,37 @@ export default function BookingScreen() {
             )}
           </View>
         )}
+
+      {/* Employer billing was unavailable for this overstay (ADR 0025): explain why before
+          sending the driver to pay with their own card, rather than silently opening checkout. */}
+      {employerDeclineGate && (
+        <View
+          style={{
+            backgroundColor: theme.color.status.warning.bg,
+            borderLeftWidth: 4,
+            borderLeftColor: theme.color.status.warning.icon,
+            borderRadius: theme.radius.surface,
+            padding: theme.space.inset.md,
+            gap: theme.space.stack.sm,
+          }}
+        >
+          <Text variant="label.lg" style={{ color: theme.color.status.warning.fg }}>
+            Your company can't be billed for this right now
+          </Text>
+          <Text variant="body.sm" tone="secondary">
+            {`We couldn't charge your employer because ${
+              EMPLOYER_DECLINE_COPY[employerDeclineGate.reason] ??
+              'their parking billing is temporarily unavailable'
+            }. You'll need to pay this overstay yourself to continue.`}
+          </Text>
+          <Button
+            label={`Pay ${formatNaira(booking.stay?.overstayKobo ?? 0)} myself`}
+            variant="danger"
+            fullWidth
+            onPress={handleContinueToPayOverstay}
+          />
+        </View>
+      )}
 
       {/* Action success / error notices */}
       {actionSuccess ? <Notice kind="success" message={actionSuccess} /> : null}

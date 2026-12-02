@@ -2,6 +2,9 @@ import type {
   CorporateBookingItem,
   CorporateBookingStatus,
   CorporateFinanceSummary,
+  CorporateMemberDetail,
+  CorporateTenantBillingSummary,
+  CorporateUnattributedBooking,
   MonthlyStatement,
   OperatorEarningsReport,
   PlatformEarningsReport,
@@ -1794,6 +1797,7 @@ export type Store = {
     expire(id: string, at: Date): Promise<boolean>;
   };
   corporate: {
+    findById(id: string): Promise<CorporateAccountRow | null>;
     findBySlug(slug: string): Promise<CorporateTenantDetails | null>;
     findBySubdomain(subdomain: string): Promise<CorporateTenantDetails | null>;
     findByDomain(domain: string): Promise<CorporateTenantDetails | null>;
@@ -1808,6 +1812,9 @@ export type Store = {
       primaryContactEmail: string;
       primaryContactPhone: string;
       billingTier?: string;
+      billingCycleDays?: number;
+      paymentTermsDays?: number;
+      creditLimitKobo?: number | null;
     }): Promise<CorporateAccountRow>;
     setBranding(
       corporateId: string,
@@ -1838,6 +1845,8 @@ export type Store = {
       workEmail?: string | null;
     }): Promise<CorporateMemberRow>;
     listMembers(corporateId: string): Promise<CorporateMemberRow[]>;
+    /** Staff directory: active members with driver name and cost-center name resolved. */
+    listMembersWithDetails(corporateId: string): Promise<CorporateMemberDetail[]>;
     findMember(corporateId: string, userId: string): Promise<CorporateMemberRow | null>;
     findTenantsForUser(
       userId: string,
@@ -1858,6 +1867,32 @@ export type Store = {
         >
       >,
     ): Promise<CorporateAccountRow>;
+    /** Updates a tenant's billing cycle length, payment terms and/or credit limit. */
+    updateBillingSettings(
+      corporateId: string,
+      patch: {
+        billingCycleDays?: number;
+        paymentTermsDays?: number;
+        creditLimitKobo?: number | null;
+      },
+    ): Promise<CorporateAccountRow>;
+    /** Suspends corporate billing for a tenant (manual ops action or an auto-detected reason). */
+    suspendBilling(
+      corporateId: string,
+      reason?: CorporateBillingSuspensionReason,
+    ): Promise<CorporateAccountRow>;
+    /** Clears a tenant's suspension, restoring normal corporate billing. */
+    reactivateBilling(corporateId: string): Promise<CorporateAccountRow>;
+    /**
+     * Whether a tenant may be billed `incomingAmountKobo` more right now: false if suspended, if
+     * an invoiced period is overdue past its payment terms (which also persists the suspension),
+     * or if it would push total outstanding (ACCRUED+INVOICED) past the tenant's credit limit.
+     */
+    getBillingEligibility(
+      corporateId: string,
+      incomingAmountKobo: number,
+      at?: Date,
+    ): Promise<CorporateBillingEligibility>;
     updateBranding(
       corporateId: string,
       branding: Partial<{
@@ -1912,6 +1947,17 @@ export type Store = {
       billingPeriod?: string;
       status?: CorporateBookingStatus;
     }): Promise<CorporateBookingRow>;
+    /** Which tenant (if any) a booking is already attributed to, without mutating anything. */
+    findBookingAttribution(bookingId: string): Promise<{ corporateId: string } | null>;
+    /**
+     * If this booking was already attributed to an employer, adds an overstay charge to that
+     * same row (reopening it to ACCRUED if it had been invoiced or paid) and returns it; null if
+     * the booking was never corporate-sponsored, so the caller falls back to billing the driver.
+     */
+    chargeOverstayToEmployer(
+      bookingId: string,
+      overstayAmountKobo: number,
+    ): Promise<CorporateBookingRow | null>;
     listBookings(
       corporateId: string,
       options?: {
@@ -1925,6 +1971,25 @@ export type Store = {
       corporateId: string,
       billingPeriod?: string,
     ): Promise<CorporateFinanceSummary>;
+    /** Every active tenant's accrual/invoiced/paid rollup for a billing period (admin console). */
+    listTenantBillingSummaries(billingPeriod?: string): Promise<CorporateTenantBillingSummary[]>;
+    /** Bulk-transitions a tenant's ACCRUED bookings for a period to INVOICED. */
+    markBookingsInvoiced(
+      corporateId: string,
+      billingPeriod: string,
+    ): Promise<{ count: number; amountKobo: number }>;
+    /** Bulk-transitions a tenant's INVOICED bookings for a period to PAID. */
+    markBookingsPaid(
+      corporateId: string,
+      billingPeriod: string,
+    ): Promise<{ count: number; amountKobo: number }>;
+    /** Completed/active bookings by this tenant's members with no corporate_bookings row yet. */
+    findUnattributedMemberBookings(corporateId: string): Promise<CorporateUnattributedBooking[]>;
+    /** Records a corporate_bookings row (ACCRUED) for every booking the above method found. */
+    backfillMemberBookings(
+      corporateId: string,
+      companyName: string,
+    ): Promise<{ count: number; amountKobo: number }>;
   };
 };
 
@@ -1941,6 +2006,7 @@ export type CorporateBookingRow = {
   vatKobo: number;
   billingPeriod: string;
   status: CorporateBookingStatus;
+  invoicedAt: Date | null;
   createdAt: Date;
 };
 
@@ -1956,8 +2022,28 @@ export type CorporateAccountRow = {
   primaryContactPhone: string;
   billingTier: string;
   isActive: boolean;
+  /** 0 = legacy calendar-month billing; a positive N = a rolling N-day cycle. */
+  billingCycleDays: number;
+  billingAnchorAt: Date;
+  paymentTermsDays: number;
+  creditLimitKobo: number | null;
+  billingSuspendedAt: Date | null;
+  billingSuspendedReason: CorporateBillingSuspensionReason | null;
   createdAt: Date;
   updatedAt: Date;
+};
+
+export type CorporateBillingSuspensionReason =
+  'MANUAL' | 'OVERDUE_INVOICE' | 'CREDIT_LIMIT_EXCEEDED';
+
+export type CorporateBillingEligibility = {
+  eligible: boolean;
+  reason: CorporateBillingSuspensionReason | null;
+  outstandingKobo: number;
+  limitKobo: number | null;
+  periodKey: string;
+  periodStart: Date;
+  periodEnd: Date;
 };
 
 export type CorporateDomainRow = {

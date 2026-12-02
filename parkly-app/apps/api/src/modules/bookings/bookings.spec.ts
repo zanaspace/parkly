@@ -137,6 +137,7 @@ async function setup(opts: Parameters<typeof addLot>[1] = {}, overrides: Partial
 type Created = {
   booking: Booking;
   payment: { reference: string; status: string; authorizationUrl: string };
+  employerBillingDeclined: { reason: string } | null;
 };
 
 describe('POST /v1/bookings (FR-BOOK-001)', () => {
@@ -190,6 +191,119 @@ describe('POST /v1/bookings (FR-BOOK-001)', () => {
     const slots = t.store.slotRows.filter((s) => s.lotId === t.lot.id);
     expect(slots).toHaveLength(8);
     expect(slots.every((s) => s.booked === 1 && s.held === 0)).toBe(true);
+  });
+
+  it('attributes a corporate booking to the driver’s real linked employer, even when a differently-spelled tenant also exists', async () => {
+    const t = await setup();
+    const driver = await t.newDriver();
+
+    // The driver's own, real, verified employer link.
+    const realEmployer = await t.store.corporate.createAccount({
+      slug: 'sellytichq',
+      legalName: 'Sellyticshq Inc (real tenant)',
+      cacRcNumber: 'RC123456',
+      industry: 'Technology',
+      headOfficeAddress: 'Victoria Island, Lagos',
+      primaryContactName: 'Corp Admin',
+      primaryContactEmail: 'admin@sellytichq.com',
+      primaryContactPhone: '+2348030001122',
+    });
+    await t.store.corporate.addMember({ corporateId: realEmployer.id, userId: driver.id });
+
+    // A separate tenant under the alias spelling the resolver also recognizes (e.g. a stray
+    // demo/duplicate account) — picking this by slug guess instead of the real membership is
+    // exactly the bug: the company a driver is actually linked to never sees the charge.
+    const decoyTenant = await t.store.corporate.createAccount({
+      slug: 'sellyticshq',
+      legalName: 'Sellyticshq Inc (decoy)',
+      cacRcNumber: 'RC999999',
+      industry: 'Technology',
+      headOfficeAddress: 'Lekki, Lagos',
+      primaryContactName: 'Someone Else',
+      primaryContactEmail: 'admin@sellyticshq.com',
+      primaryContactPhone: '+2348030009999',
+    });
+
+    const res = await t.book(driver, randomUUID(), {
+      corporate: true,
+      corporateCompany: 'Sellyticshq',
+    });
+    expect(res.status).toBe(201);
+    const body = res.body as unknown as Created;
+
+    const attributedToReal = await t.store.corporate.listBookings(realEmployer.id, {});
+    expect(attributedToReal).toHaveLength(1);
+    expect(attributedToReal[0]).toMatchObject({
+      driverUserId: driver.id,
+      bookingId: body.booking.id,
+    });
+
+    const attributedToDecoy = await t.store.corporate.listBookings(decoyTenant.id, {});
+    expect(attributedToDecoy).toHaveLength(0);
+  });
+
+  it('falls back to a normal driver-paid checkout when the employer is over its credit limit', async () => {
+    const t = await setup();
+    const driver = await t.newDriver();
+
+    const employer = await t.store.corporate.createAccount({
+      slug: 'tight-budget-co',
+      legalName: 'Tight Budget Co',
+      cacRcNumber: 'RC555555',
+      industry: 'Logistics',
+      headOfficeAddress: 'Ikeja, Lagos',
+      primaryContactName: 'Finance Lead',
+      primaryContactEmail: 'finance@tightbudget.co',
+      primaryContactPhone: '+2348030005555',
+    });
+    await t.store.corporate.addMember({ corporateId: employer.id, userId: driver.id });
+    // This booking costs ₦110,000 (totalKobo); a limit below that guarantees the decline.
+    await t.store.corporate.updateBillingSettings(employer.id, { creditLimitKobo: 50_000 });
+
+    const res = await t.book(driver, randomUUID(), {
+      corporate: true,
+      corporateCompany: 'Tight Budget Co',
+    });
+    expect(res.status).toBe(201);
+    const body = res.body as unknown as Created;
+    expect(body.booking).toMatchObject({ status: 'PENDING_PAYMENT', totalKobo: 110_000 });
+    expect(body.payment).toMatchObject({ status: 'PENDING' });
+    expect(body.payment.authorizationUrl).not.toBeNull();
+    expect(body.employerBillingDeclined).toMatchObject({ reason: 'CREDIT_LIMIT_EXCEEDED' });
+
+    const attributed = await t.store.corporate.listBookings(employer.id, {});
+    expect(attributed).toHaveLength(0);
+  });
+
+  it('falls back to a normal driver-paid checkout when the employer is suspended', async () => {
+    const t = await setup();
+    const driver = await t.newDriver();
+
+    const employer = await t.store.corporate.createAccount({
+      slug: 'suspended-co',
+      legalName: 'Suspended Co',
+      cacRcNumber: 'RC666666',
+      industry: 'Logistics',
+      headOfficeAddress: 'Ikeja, Lagos',
+      primaryContactName: 'Finance Lead',
+      primaryContactEmail: 'finance@suspended.co',
+      primaryContactPhone: '+2348030006666',
+    });
+    await t.store.corporate.addMember({ corporateId: employer.id, userId: driver.id });
+    await t.store.corporate.suspendBilling(employer.id, 'MANUAL');
+
+    const res = await t.book(driver, randomUUID(), {
+      corporate: true,
+      corporateCompany: 'Suspended Co',
+    });
+    expect(res.status).toBe(201);
+    const body = res.body as unknown as Created;
+    expect(body.booking).toMatchObject({ status: 'PENDING_PAYMENT' });
+    expect(body.payment).toMatchObject({ status: 'PENDING' });
+    expect(body.employerBillingDeclined).toMatchObject({ reason: 'MANUAL' });
+
+    const attributed = await t.store.corporate.listBookings(employer.id, {});
+    expect(attributed).toHaveLength(0);
   });
 
   it('needs an Idempotency-Key and replays the first answer for a repeat', async () => {
@@ -1326,6 +1440,136 @@ describe('Overstay Payment (FR-BOOK-008, doc 02 §4)', () => {
     expect(verifyRes.status).toBe(200);
     const session = await t.store.attend.sessionByBooking(created.booking.id);
     expect(session?.overstayStatus).toBe('PAID');
+  });
+
+  it('bills a corporate-sponsored booking’s overstay to the employer, never the driver', async () => {
+    const t = await setup();
+    const driver = await t.newDriver();
+
+    const employer = await t.store.corporate.createAccount({
+      slug: 'sellytichq',
+      legalName: 'Sellyticshq Inc',
+      cacRcNumber: 'RC777777',
+      industry: 'Technology',
+      headOfficeAddress: 'Victoria Island, Lagos',
+      primaryContactName: 'Corp Admin',
+      primaryContactEmail: 'admin@sellytichq.com',
+      primaryContactPhone: '+2348030001122',
+    });
+    await t.store.corporate.addMember({ corporateId: employer.id, userId: driver.id });
+
+    const created = (
+      await t.book(driver, randomUUID(), { corporate: true, corporateCompany: 'Sellyticshq' })
+    ).body as unknown as Created;
+    expect(created.payment).toMatchObject({ status: 'SUCCEEDED' });
+
+    const [beforeOverstay] = await t.store.corporate.listBookings(employer.id, {});
+    const baseAmountKobo = beforeOverstay?.amountKobo ?? 0;
+
+    const sessionId = randomUUID();
+    t.store.attending.sessionRows.push({
+      id: sessionId,
+      bookingId: created.booking.id,
+      lotId: t.lot.id,
+      plateNorm: 'LND123AB',
+      checkInAt: new Date(START),
+      checkOutAt: new Date(new Date(END).getTime() + 45 * 60_000),
+      overstayMinutes: 35,
+      overstayAmountKobo: 37_500,
+      overstayStatus: 'DUE',
+      flags: [],
+    });
+
+    const payRes = await t.call('POST', `/v1/bookings/${created.booking.id}/overstay/pay`, {
+      as: driver.id,
+      headers: { 'idempotency-key': randomUUID() },
+    });
+    expect(payRes.status).toBe(200);
+    const body = payRes.body as { payment: { status: string; authorizationUrl: string | null } };
+    // Settled immediately: no checkout link, nothing for the driver to pay.
+    expect(body.payment).toMatchObject({ status: 'SUCCEEDED', authorizationUrl: null });
+
+    const session = await t.store.attend.sessionByBooking(created.booking.id);
+    expect(session?.overstayStatus).toBe('PAID');
+
+    const [corpBooking] = await t.store.corporate.listBookings(employer.id, {});
+    expect(corpBooking).toMatchObject({
+      bookingId: created.booking.id,
+      amountKobo: baseAmountKobo + 37_500,
+      status: 'ACCRUED',
+    });
+
+    expect(t.store.auditRows.at(-1)).toMatchObject({
+      action: 'corporate.overstay_billed',
+      entityId: employer.id,
+    });
+  });
+
+  it('falls back to a driver-paid overstay checkout when the employer is suspended', async () => {
+    const t = await setup();
+    const driver = await t.newDriver();
+
+    const employer = await t.store.corporate.createAccount({
+      slug: 'overstay-suspended-co',
+      legalName: 'Overstay Suspended Co',
+      cacRcNumber: 'RC888888',
+      industry: 'Logistics',
+      headOfficeAddress: 'Ikeja, Lagos',
+      primaryContactName: 'Finance Lead',
+      primaryContactEmail: 'finance@overstaysuspended.co',
+      primaryContactPhone: '+2348030007777',
+    });
+    await t.store.corporate.addMember({ corporateId: employer.id, userId: driver.id });
+
+    const created = (
+      await t.book(driver, randomUUID(), {
+        corporate: true,
+        corporateCompany: 'Overstay Suspended Co',
+      })
+    ).body as unknown as Created;
+    expect(created.payment).toMatchObject({ status: 'SUCCEEDED' });
+
+    // Suspend the employer only after the base booking settles, mirroring an invoice going
+    // overdue mid-stay rather than the booking failing to attribute in the first place.
+    await t.store.corporate.suspendBilling(employer.id, 'MANUAL');
+
+    const [beforeOverstay] = await t.store.corporate.listBookings(employer.id, {});
+    const baseAmountKobo = beforeOverstay?.amountKobo ?? 0;
+
+    const sessionId = randomUUID();
+    t.store.attending.sessionRows.push({
+      id: sessionId,
+      bookingId: created.booking.id,
+      lotId: t.lot.id,
+      plateNorm: 'LND123AB',
+      checkInAt: new Date(START),
+      checkOutAt: new Date(new Date(END).getTime() + 45 * 60_000),
+      overstayMinutes: 35,
+      overstayAmountKobo: 37_500,
+      overstayStatus: 'DUE',
+      flags: [],
+    });
+
+    const payRes = await t.call('POST', `/v1/bookings/${created.booking.id}/overstay/pay`, {
+      as: driver.id,
+      headers: { 'idempotency-key': randomUUID() },
+    });
+    expect(payRes.status).toBe(200);
+    const body = payRes.body as {
+      payment: { status: string; authorizationUrl: string | null };
+      employerBillingDeclined: { reason: string } | null;
+    };
+    // Declined: the driver gets a normal checkout link instead of a silent employer charge.
+    expect(body.payment).toMatchObject({ status: 'PENDING' });
+    expect(body.payment.authorizationUrl).not.toBeNull();
+    expect(body.employerBillingDeclined).toMatchObject({ reason: 'MANUAL' });
+
+    const session = await t.store.attend.sessionByBooking(created.booking.id);
+    expect(session?.overstayStatus).toBe('DUE');
+
+    const [corpBooking] = await t.store.corporate.listBookings(employer.id, {});
+    // No overstay was ever added to the employer's bill.
+    expect(corpBooking).toMatchObject({ amountKobo: baseAmountKobo, status: 'ACCRUED' });
   });
 
   it('exposes entrance landmark, location coordinates, area, and operator phone on booking.lot', async () => {

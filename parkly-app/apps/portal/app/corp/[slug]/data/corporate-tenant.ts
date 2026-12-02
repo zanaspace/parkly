@@ -1,4 +1,8 @@
-import type { CorporateBookingItem, CorporateFinanceSummary } from '@parkly/contracts';
+import type {
+  CorporateBookingItem,
+  CorporateFinanceSummary,
+  CorporateMemberDetail,
+} from '@parkly/contracts';
 import { publicEnv } from '../../../../lib/env';
 
 export type DemoCostCenter = {
@@ -237,4 +241,26 @@ export async function loadCorporateFinance(
     // API unavailable or offline fallback
   }
   return null;
+}
+
+/**
+ * The staff directory: members linked via work-email verification, CSV roster upload, or
+ * email-domain auto-match (the mobile app's "Dual-Profile Activated" flow). Separate from the
+ * join-code Field & Fleet Driver Directory, which has its own roster and its own list here.
+ */
+export async function loadCorporateMembers(
+  slug: string,
+): Promise<{ members: CorporateMemberDetail[]; total: number }> {
+  const tenantKey = slug.toLowerCase();
+  try {
+    const res = await fetch(`${publicEnv().apiUrl}/v1/corp/${tenantKey}/members`, {
+      next: { revalidate: 0 },
+    });
+    if (res.ok) {
+      return (await res.json()) as { members: CorporateMemberDetail[]; total: number };
+    }
+  } catch {
+    // API unavailable or offline fallback
+  }
+  return { members: [], total: 0 };
 }

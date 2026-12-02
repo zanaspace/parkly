@@ -118,6 +118,16 @@ const RULES = {
   /** Daily payment reconciliation runs and exception items (doc 02 §2.7). */
   'reconciliation:read': { scope: 'platform', roles: ['ADMIN_FINANCE', 'SUPER_ADMIN'] },
   'reconciliation:resolve': { scope: 'platform', roles: ['ADMIN_FINANCE', 'SUPER_ADMIN'] },
+  /** Internal visibility into corporate-sponsored bookings across every employer tenant: who
+   * booked, what has accrued this billing period, and the invoicing status (Sprint CORP-05). */
+  'corporate:billing:read': {
+    scope: 'platform',
+    roles: ['ADMIN_FINANCE', 'ADMIN_OPS', 'SUPER_ADMIN'],
+  },
+  /** Mark a corporate tenant's billing period as invoiced or paid (always audited). */
+  'corporate:billing:invoice': { scope: 'platform', roles: ['ADMIN_FINANCE', 'SUPER_ADMIN'] },
+  /** Set a tenant's billing cycle/payment terms/credit limit, or suspend/reactivate billing. */
+  'corporate:billing:configure': { scope: 'platform', roles: ['ADMIN_FINANCE', 'SUPER_ADMIN'] },
   /** Parkly's own revenue across operators: commission, service fees, Paystack fees. */
   'platform:revenue:read': { scope: 'platform', roles: ['ADMIN_FINANCE', 'SUPER_ADMIN'] },
   /** Change an operator's commission rate (applies to new bookings only). */
