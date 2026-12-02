@@ -213,7 +213,10 @@ async function lockAddOn(tx: Tx, payment: PaymentRow, booking: BookingRow) {
     .where(eq(sessions.bookingId, booking.id))
     .for('update');
   return {
-    applicable: session?.overstayStatus === 'DUE',
+    // Also payable once the overstay-unpaid cron has aged it to UNPAID (migration
+    // 20261030190000): that status only blocks new bookings, it never means "can't
+    // be settled anymore" — a successful charge here must still mark it paid.
+    applicable: session?.overstayStatus === 'DUE' || session?.overstayStatus === 'UNPAID',
     apply: async () => {
       await tx.execute(sql`select public.fn_mark_overstay_paid(${booking.id}::uuid)`);
     },
