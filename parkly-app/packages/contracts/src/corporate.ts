@@ -257,6 +257,15 @@ export type CorporateFinanceSummary = z.infer<typeof CorporateFinanceSummarySche
  * finance can see what has accrued, who is driving usage, and what still needs invoicing
  * (Sprint CORP-05).
  */
+export const CorporateBillingSuspensionReasonSchema = z.enum([
+  'MANUAL',
+  'OVERDUE_INVOICE',
+  'CREDIT_LIMIT_EXCEEDED',
+]);
+export type CorporateBillingSuspensionReason = z.infer<
+  typeof CorporateBillingSuspensionReasonSchema
+>;
+
 export const CorporateTenantBillingSummarySchema = z.object({
   corporateId: z.string(),
   slug: z.string(),
@@ -272,8 +281,42 @@ export const CorporateTenantBillingSummarySchema = z.object({
   paidAmountKobo: z.number().int(),
   activeDrivers: z.number().int(),
   lastBookingAt: z.string().nullable(),
+  /** 0 = legacy calendar-month billing; a positive N = a rolling N-day cycle. */
+  billingCycleDays: z.number().int(),
+  paymentTermsDays: z.number().int(),
+  creditLimitKobo: z.number().int().nullable(),
+  /** Total ACCRUED+INVOICED exposure across every period, not just this one. */
+  outstandingKobo: z.number().int(),
+  isSuspended: z.boolean(),
+  suspensionReason: CorporateBillingSuspensionReasonSchema.nullable(),
 });
 export type CorporateTenantBillingSummary = z.infer<typeof CorporateTenantBillingSummarySchema>;
+
+export const UpdateCorporateBillingSettingsRequestSchema = z.object({
+  billingCycleDays: z.number().int().min(0).max(365).optional(),
+  paymentTermsDays: z.number().int().min(0).max(365).optional(),
+  creditLimitKobo: z.number().int().positive().nullable().optional(),
+});
+export type UpdateCorporateBillingSettingsRequest = z.infer<
+  typeof UpdateCorporateBillingSettingsRequestSchema
+>;
+
+export const SuspendCorporateBillingRequestSchema = z.object({
+  reason: z.string().min(2).max(200).optional(),
+});
+export type SuspendCorporateBillingRequest = z.infer<typeof SuspendCorporateBillingRequestSchema>;
+
+export const CorporateBillingSettingsResponseSchema = z.object({
+  corporateId: z.string(),
+  billingCycleDays: z.number().int(),
+  paymentTermsDays: z.number().int(),
+  creditLimitKobo: z.number().int().nullable(),
+  isSuspended: z.boolean(),
+  suspensionReason: CorporateBillingSuspensionReasonSchema.nullable(),
+});
+export type CorporateBillingSettingsResponse = z.infer<
+  typeof CorporateBillingSettingsResponseSchema
+>;
 
 export const ListCorporateTenantBillingResponseSchema = z.object({
   billingPeriod: z.string(),
@@ -284,7 +327,9 @@ export type ListCorporateTenantBillingResponse = z.infer<
 >;
 
 export const MarkCorporateBillingRequestSchema = z.object({
-  billingPeriod: z.string().regex(/^\d{4}-\d{2}$/),
+  // 'YYYY-MM' for legacy calendar-month tenants, 'YYYY-MM-DD' (cycle start date) for tenants on
+  // a custom billing cycle.
+  billingPeriod: z.string().regex(/^\d{4}-\d{2}(-\d{2})?$/),
 });
 export type MarkCorporateBillingRequest = z.infer<typeof MarkCorporateBillingRequestSchema>;
 

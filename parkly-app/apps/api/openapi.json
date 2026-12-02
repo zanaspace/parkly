@@ -27056,7 +27056,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^\\d{4}-\\d{2}$"
+              "pattern": "^\\d{4}-\\d{2}(-\\d{2})?$"
             },
             "required": false,
             "name": "period",
@@ -27123,6 +27123,36 @@
                               "string",
                               "null"
                             ]
+                          },
+                          "billingCycleDays": {
+                            "type": "integer"
+                          },
+                          "paymentTermsDays": {
+                            "type": "integer"
+                          },
+                          "creditLimitKobo": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "outstandingKobo": {
+                            "type": "integer"
+                          },
+                          "isSuspended": {
+                            "type": "boolean"
+                          },
+                          "suspensionReason": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "MANUAL",
+                              "OVERDUE_INVOICE",
+                              "CREDIT_LIMIT_EXCEEDED",
+                              null
+                            ]
                           }
                         },
                         "required": [
@@ -27139,7 +27169,13 @@
                           "paidCount",
                           "paidAmountKobo",
                           "activeDrivers",
-                          "lastBookingAt"
+                          "lastBookingAt",
+                          "billingCycleDays",
+                          "paymentTermsDays",
+                          "creditLimitKobo",
+                          "outstandingKobo",
+                          "isSuspended",
+                          "suspensionReason"
                         ]
                       }
                     }
@@ -27217,7 +27253,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^\\d{4}-\\d{2}$"
+              "pattern": "^\\d{4}-\\d{2}(-\\d{2})?$"
             },
             "required": false,
             "name": "period",
@@ -27372,7 +27408,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^\\d{4}-\\d{2}$"
+              "pattern": "^\\d{4}-\\d{2}(-\\d{2})?$"
             },
             "required": false,
             "name": "period",
@@ -27666,7 +27702,7 @@
                 "properties": {
                   "billingPeriod": {
                     "type": "string",
-                    "pattern": "^\\d{4}-\\d{2}$"
+                    "pattern": "^\\d{4}-\\d{2}(-\\d{2})?$"
                   }
                 },
                 "required": [
@@ -27759,7 +27795,7 @@
                 "properties": {
                   "billingPeriod": {
                     "type": "string",
-                    "pattern": "^\\d{4}-\\d{2}$"
+                    "pattern": "^\\d{4}-\\d{2}(-\\d{2})?$"
                   }
                 },
                 "required": [
@@ -27817,6 +27853,290 @@
           },
           "409": {
             "description": "Nothing invoiced for that period"
+          }
+        }
+      }
+    },
+    "/v1/admin/corporate/tenants/{corporateId}/billing-settings": {
+      "patch": {
+        "tags": [
+          "admin",
+          "corporate"
+        ],
+        "summary": "Set a tenant's billing cycle length, payment terms and/or credit limit",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "corporateId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "billingCycleDays": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 365
+                  },
+                  "paymentTermsDays": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 365
+                  },
+                  "creditLimitKobo": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "exclusiveMinimum": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Billing settings updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "corporateId": {
+                      "type": "string"
+                    },
+                    "billingCycleDays": {
+                      "type": "integer"
+                    },
+                    "paymentTermsDays": {
+                      "type": "integer"
+                    },
+                    "creditLimitKobo": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "isSuspended": {
+                      "type": "boolean"
+                    },
+                    "suspensionReason": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "MANUAL",
+                        "OVERDUE_INVOICE",
+                        "CREDIT_LIMIT_EXCEEDED",
+                        null
+                      ]
+                    }
+                  },
+                  "required": [
+                    "corporateId",
+                    "billingCycleDays",
+                    "paymentTermsDays",
+                    "creditLimitKobo",
+                    "isSuspended",
+                    "suspensionReason"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tenant not found"
+          }
+        }
+      }
+    },
+    "/v1/admin/corporate/tenants/{corporateId}/suspend": {
+      "post": {
+        "tags": [
+          "admin",
+          "corporate"
+        ],
+        "summary": "Suspend corporate billing for a tenant (no new employer-billed bookings)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "corporateId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 200
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Billing suspended",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "corporateId": {
+                      "type": "string"
+                    },
+                    "billingCycleDays": {
+                      "type": "integer"
+                    },
+                    "paymentTermsDays": {
+                      "type": "integer"
+                    },
+                    "creditLimitKobo": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "isSuspended": {
+                      "type": "boolean"
+                    },
+                    "suspensionReason": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "MANUAL",
+                        "OVERDUE_INVOICE",
+                        "CREDIT_LIMIT_EXCEEDED",
+                        null
+                      ]
+                    }
+                  },
+                  "required": [
+                    "corporateId",
+                    "billingCycleDays",
+                    "paymentTermsDays",
+                    "creditLimitKobo",
+                    "isSuspended",
+                    "suspensionReason"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tenant not found"
+          }
+        }
+      }
+    },
+    "/v1/admin/corporate/tenants/{corporateId}/reactivate": {
+      "post": {
+        "tags": [
+          "admin",
+          "corporate"
+        ],
+        "summary": "Clear a tenant's billing suspension",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "corporateId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Billing reactivated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "corporateId": {
+                      "type": "string"
+                    },
+                    "billingCycleDays": {
+                      "type": "integer"
+                    },
+                    "paymentTermsDays": {
+                      "type": "integer"
+                    },
+                    "creditLimitKobo": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "isSuspended": {
+                      "type": "boolean"
+                    },
+                    "suspensionReason": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "MANUAL",
+                        "OVERDUE_INVOICE",
+                        "CREDIT_LIMIT_EXCEEDED",
+                        null
+                      ]
+                    }
+                  },
+                  "required": [
+                    "corporateId",
+                    "billingCycleDays",
+                    "paymentTermsDays",
+                    "creditLimitKobo",
+                    "isSuspended",
+                    "suspensionReason"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tenant not found"
           }
         }
       }

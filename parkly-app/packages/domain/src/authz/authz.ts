@@ -126,6 +126,8 @@ const RULES = {
   },
   /** Mark a corporate tenant's billing period as invoiced or paid (always audited). */
   'corporate:billing:invoice': { scope: 'platform', roles: ['ADMIN_FINANCE', 'SUPER_ADMIN'] },
+  /** Set a tenant's billing cycle/payment terms/credit limit, or suspend/reactivate billing. */
+  'corporate:billing:configure': { scope: 'platform', roles: ['ADMIN_FINANCE', 'SUPER_ADMIN'] },
   /** Parkly's own revenue across operators: commission, service fees, Paystack fees. */
   'platform:revenue:read': { scope: 'platform', roles: ['ADMIN_FINANCE', 'SUPER_ADMIN'] },
   /** Change an operator's commission rate (applies to new bookings only). */
