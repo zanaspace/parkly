@@ -109,6 +109,7 @@ Explicitly **not** in scope (yet): on-street parking, peer-to-peer driveways, **
 | **Refund** | Provider refund linked to a Payment. |
 | **Settlement** | Provider payout to an operator subaccount; reconciled against our ledger. |
 | **LedgerEntry** | Double-entry internal ledger row (we record, we do not hold funds). |
+| **CorporateAccount** | An employer that sponsors staff parking. Has a billing cycle (calendar-month or a configurable rolling N-day cycle), payment terms, an optional credit limit, and a billing-suspension state (ADR 0025). The parking operator is always paid immediately regardless of this account's billing state — only whether the *employer* gets billed for a given charge depends on it. |
 | **Incident** | Safety/service issue reported by driver, attendant or ops. |
 | **Claim** | Damage/theft claim (Grow phase). |
 | **Rating** | 1–5 stars + tags after a completed session (Grow phase). |
@@ -122,6 +123,7 @@ Explicitly **not** in scope (yet): on-street parking, peer-to-peer driveways, **
 - **Permit.status / VerificationRecord.status:** `SUBMITTED → IN_REVIEW → APPROVED | REJECTED`; Permit also `EXPIRED`.
 - **Incident.status:** `OPEN → TRIAGED → RESOLVED → CLOSED`.
 - **Claim.status:** `SUBMITTED → UNDER_REVIEW → APPROVED | REJECTED → PAID → CLOSED`.
+- **CorporateAccount billing state:** not suspended ⇄ `SUSPENDED` (`MANUAL`, `OVERDUE_INVOICE`, or `CREDIT_LIMIT_EXCEEDED` — the latter two auto-detected). While suspended, or when an incoming charge would exceed the credit limit, that charge is never billed to the employer: it falls back to the normal driver-paid checkout instead (ADR 0025).
 
 ### 3.7 Roles (RBAC)
 
