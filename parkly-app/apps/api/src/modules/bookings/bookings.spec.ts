@@ -1442,6 +1442,51 @@ describe('Overstay Payment (FR-BOOK-008, doc 02 §4)', () => {
     expect(session?.overstayStatus).toBe('PAID');
   });
 
+  it('settles an overstay the unpaid-overstay cron already aged to UNPAID, instead of refunding it', async () => {
+    const t = await setup();
+    const driver = await t.newDriver();
+    const created = (await t.book(driver)).body as unknown as Created;
+    t.payments.pay(created.payment.reference);
+    await t.call('POST', `/v1/payments/${created.payment.reference}/verify`, { as: driver.id });
+
+    // Migration 20261030190000 ages a 24h+ unpaid overstay from DUE to UNPAID so it
+    // blocks new bookings — that must never mean a later successful charge gets
+    // silently refunded instead of marked paid.
+    const sessionId = randomUUID();
+    t.store.attending.sessionRows.push({
+      id: sessionId,
+      bookingId: created.booking.id,
+      lotId: t.lot.id,
+      plateNorm: 'LND123AB',
+      checkInAt: new Date(START),
+      checkOutAt: new Date(new Date(END).getTime() + 45 * 60_000),
+      overstayMinutes: 35,
+      overstayAmountKobo: 37_500,
+      overstayStatus: 'UNPAID',
+      flags: [],
+    });
+
+    const payRes = await t.call('POST', `/v1/bookings/${created.booking.id}/overstay/pay`, {
+      as: driver.id,
+      headers: { 'idempotency-key': randomUUID() },
+    });
+    expect(payRes.status).toBe(200);
+    const body = payRes.body as unknown as Record<string, unknown> & {
+      payment: { reference: string };
+    };
+
+    t.payments.pay(body.payment.reference);
+    const verifyRes = await t.call('POST', `/v1/payments/${body.payment.reference}/verify`, {
+      as: driver.id,
+    });
+    expect(verifyRes.status).toBe(200);
+    const session = await t.store.attend.sessionByBooking(created.booking.id);
+    expect(session?.overstayStatus).toBe('PAID');
+    expect(
+      t.store.booking.refundRows.filter((r) => r.paymentId === body.payment.reference),
+    ).toEqual([]);
+  });
+
   it('bills a corporate-sponsored booking’s overstay to the employer, never the driver', async () => {
     const t = await setup();
     const driver = await t.newDriver();
