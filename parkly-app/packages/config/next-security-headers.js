@@ -12,7 +12,9 @@ export function securityHeaders({ isDev, connectSrc = [], imgSrc = [], captcha =
     "style-src 'self' 'unsafe-inline'",
     `img-src 'self' data: blob:${imgSrc.map((s) => ` ${s}`).join('')}`,
     "font-src 'self'",
-    `connect-src 'self' ${connectSrc.join(' ')}${isDev ? ' ws:' : ''}`.trim(),
+    // Turnstile's widget calls home for the challenge/verification itself, not just the
+    // script and iframe it loads from script-src/frame-src.
+    `connect-src 'self' ${connectSrc.join(' ')}${captcha ? ` ${TURNSTILE}` : ''}${isDev ? ' ws:' : ''}`.trim(),
     ...(captcha ? [`frame-src ${TURNSTILE}`] : []),
     // MapLibre (ADR 0014) runs its tile parser in a worker created from a blob URL.
     "worker-src 'self' blob:",
