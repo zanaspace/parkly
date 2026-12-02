@@ -1,5 +1,17 @@
 import { z } from 'zod';
+import { CorporateBillingSuspensionReasonSchema } from './corporate.js';
 import { QuoteLineSchema } from './discovery.js';
+
+/**
+ * Set only when a charge was supposed to be billed to an employer but fell back to the
+ * driver's own card instead (ADR 0025): the employer's billing is suspended, over its credit
+ * limit, or has an overdue invoice. Lets the client explain *why* before the driver is asked
+ * to pay personally, instead of silently swapping in a normal checkout.
+ */
+export const EmployerBillingDeclinedSchema = z.object({
+  reason: CorporateBillingSuspensionReasonSchema,
+});
+export type EmployerBillingDeclined = z.infer<typeof EmployerBillingDeclinedSchema>;
 
 /** Doc 00 §3.6. */
 export const BookingStatusSchema = z.enum([
@@ -136,6 +148,7 @@ export const CheckoutSchema = z.object({
 export const CreateBookingResponseSchema = z.object({
   booking: BookingSchema,
   payment: CheckoutSchema,
+  employerBillingDeclined: EmployerBillingDeclinedSchema.nullable().default(null),
 });
 
 /** FR-BOOK-004: upcoming (not yet ended), past (ended, cancelled or expired). */
@@ -238,6 +251,7 @@ export const OverstayPayResponseSchema = z.object({
   payment: CheckoutSchema,
   overstayMinutes: z.number().int(),
   amountKobo: z.number().int(),
+  employerBillingDeclined: EmployerBillingDeclinedSchema.nullable().default(null),
 });
 
 export const BookingReceiptPaymentSchema = z.object({

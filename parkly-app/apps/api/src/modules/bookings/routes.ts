@@ -25,6 +25,7 @@ import {
   type BookingExtension,
   type Checkout,
   type CreateBookingResponse,
+  type EmployerBillingDeclined,
 } from '@parkly/contracts';
 import { checkSearchWindow, extensionWindow, isOpenDuring } from '@parkly/domain/availability';
 import {
@@ -482,6 +483,7 @@ export function bookingRoutes(deps: AppDeps) {
       costCenterId: string | null;
       workEmail: string | null;
     } | null = null;
+    let employerBillingDeclined: EmployerBillingDeclined | null = null;
 
     if (body.corporate) {
       try {
@@ -575,6 +577,7 @@ export function bookingRoutes(deps: AppDeps) {
             workEmail: member?.workEmail ?? null,
           };
         } else {
+          employerBillingDeclined = eligibility.reason ? { reason: eligibility.reason } : null;
           deps.logger.info(
             {
               event: 'booking.corporate_billing_declined',
@@ -638,6 +641,7 @@ export function bookingRoutes(deps: AppDeps) {
           driverVerified: Boolean(driver?.isVerifiedDriver),
         }),
         payment: toCheckout(settled.payment, settled.booking),
+        employerBillingDeclined: null,
       };
     }
 
@@ -669,6 +673,7 @@ export function bookingRoutes(deps: AppDeps) {
         driverVerified: Boolean(driver?.isVerifiedDriver),
       }),
       payment: toCheckout(payment, held.booking),
+      employerBillingDeclined,
     };
   }
 
@@ -1520,7 +1525,11 @@ export function bookingRoutes(deps: AppDeps) {
               now,
             )
           : null;
+        let employerBillingDeclined: EmployerBillingDeclined | null = null;
         if (existingAttribution && !overstayEligibility?.eligible) {
+          employerBillingDeclined = overstayEligibility?.reason
+            ? { reason: overstayEligibility.reason }
+            : null;
           deps.logger.info(
             {
               event: 'booking.corporate_overstay_declined',
@@ -1576,6 +1585,7 @@ export function bookingRoutes(deps: AppDeps) {
               payment: toCheckout(settled.payment, booking),
               overstayMinutes: session.overstayMinutes,
               amountKobo: session.overstayAmountKobo,
+              employerBillingDeclined: null,
             },
             200,
           );
@@ -1596,6 +1606,7 @@ export function bookingRoutes(deps: AppDeps) {
               payment: toCheckout(payment, booking),
               overstayMinutes: session.overstayMinutes,
               amountKobo: session.overstayAmountKobo,
+              employerBillingDeclined,
             },
             200,
           );

@@ -17490,6 +17490,26 @@
                         "authorizationUrl",
                         "expiresAt"
                       ]
+                    },
+                    "employerBillingDeclined": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "reason": {
+                          "type": "string",
+                          "enum": [
+                            "MANUAL",
+                            "OVERDUE_INVOICE",
+                            "CREDIT_LIMIT_EXCEEDED"
+                          ]
+                        }
+                      },
+                      "default": null,
+                      "required": [
+                        "reason"
+                      ]
                     }
                   },
                   "required": [
@@ -21255,6 +21275,26 @@
                     },
                     "amountKobo": {
                       "type": "integer"
+                    },
+                    "employerBillingDeclined": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "reason": {
+                          "type": "string",
+                          "enum": [
+                            "MANUAL",
+                            "OVERDUE_INVOICE",
+                            "CREDIT_LIMIT_EXCEEDED"
+                          ]
+                        }
+                      },
+                      "default": null,
+                      "required": [
+                        "reason"
+                      ]
                     }
                   },
                   "required": [

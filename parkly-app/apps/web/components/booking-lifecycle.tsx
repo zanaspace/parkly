@@ -36,6 +36,13 @@ const DURATION_OPTIONS = [
   { label: '+3 hours', minutes: 180 },
 ];
 
+/** Driver-facing copy for ADR 0025 employer-billing decline reasons (FR-BOOK-008). */
+const EMPLOYER_DECLINE_COPY: Record<string, string> = {
+  MANUAL: "your company's parking billing has been paused",
+  OVERDUE_INVOICE: 'your company has an overdue parking invoice with Parkly',
+  CREDIT_LIMIT_EXCEEDED: 'your company has reached its parking spending limit for now',
+};
+
 const CANCELLATION_REASONS = [
   { id: 'CHANGE_OF_PLANS', label: 'Change of plans / trip cancelled' },
   { id: 'FOUND_ALTERNATIVE', label: 'Found other parking space' },
@@ -96,6 +103,16 @@ export function BookingLifecycleActions({ booking }: { booking: Booking }) {
   // Overstay State
   const [payingOverstay, setPayingOverstay] = useState(false);
   const [overstayError, setOverstayError] = useState<string | null>(null);
+  /**
+   * Overstay checkout is ready, but it couldn't be billed to the driver's employer (ADR 0025:
+   * suspended, over its credit limit, or an overdue invoice). Holds the checkout URL so we can
+   * explain why *before* sending the driver to pay with their own card, instead of silently
+   * redirecting to a normal payment wall.
+   */
+  const [employerDeclineGate, setEmployerDeclineGate] = useState<{
+    reason: string;
+    url: string;
+  } | null>(null);
 
   const canExtend =
     (booking.status === 'CONFIRMED' || booking.status === 'CHECKED_IN') &&
@@ -168,6 +185,7 @@ export function BookingLifecycleActions({ booking }: { booking: Booking }) {
   async function handlePayOverstay() {
     setPayingOverstay(true);
     setOverstayError(null);
+    setEmployerDeclineGate(null);
     try {
       const res: PayOverstayResult = await payOverstay(booking.id);
       if (!res.ok) {
@@ -175,7 +193,15 @@ export function BookingLifecycleActions({ booking }: { booking: Booking }) {
         setPayingOverstay(false);
         return;
       }
-      if (res.authorizationUrl) {
+      if (res.employerBillingDeclinedReason && res.authorizationUrl) {
+        // Explain why this is now on the driver's own card before opening the payment wall,
+        // instead of silently redirecting to checkout (ADR 0025).
+        setPayingOverstay(false);
+        setEmployerDeclineGate({
+          reason: res.employerBillingDeclinedReason,
+          url: res.authorizationUrl,
+        });
+      } else if (res.authorizationUrl) {
         window.location.href = res.authorizationUrl;
       } else {
         router.refresh();
@@ -184,6 +210,11 @@ export function BookingLifecycleActions({ booking }: { booking: Booking }) {
       setOverstayError('Something went wrong. Please try again.');
       setPayingOverstay(false);
     }
+  }
+
+  function handleContinueToPayOverstay() {
+    if (!employerDeclineGate) return;
+    window.location.href = employerDeclineGate.url;
   }
 
   return (
@@ -206,19 +237,40 @@ export function BookingLifecycleActions({ booking }: { booking: Booking }) {
             </div>
           </div>
           {overstayError && <p className="pk-error-text">{overstayError}</p>}
-          <div className="pk-overstay-banner-actions">
-            <button
-              type="button"
-              className="pk-btn-primary pk-btn-sm"
-              onClick={handlePayOverstay}
-              disabled={payingOverstay}
-            >
-              <CreditCardIcon size={16} />
-              <span>
-                {payingOverstay ? 'Connecting...' : `Pay Overstay (${formatNaira(overstayKobo)})`}
-              </span>
-            </button>
-          </div>
+          {employerDeclineGate ? (
+            <div className="pk-status-banner pk-status-banner--warning">
+              <p className="pk-status-banner-text">
+                {`We couldn't charge your employer because ${
+                  EMPLOYER_DECLINE_COPY[employerDeclineGate.reason] ??
+                  'their parking billing is temporarily unavailable'
+                }. You'll need to pay this overstay yourself to continue.`}
+              </p>
+              <div className="pk-overstay-banner-actions">
+                <button
+                  type="button"
+                  className="pk-btn-primary pk-btn-sm"
+                  onClick={handleContinueToPayOverstay}
+                >
+                  <CreditCardIcon size={16} />
+                  <span>{`Pay ${formatNaira(overstayKobo)} myself`}</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="pk-overstay-banner-actions">
+              <button
+                type="button"
+                className="pk-btn-primary pk-btn-sm"
+                onClick={handlePayOverstay}
+                disabled={payingOverstay}
+              >
+                <CreditCardIcon size={16} />
+                <span>
+                  {payingOverstay ? 'Connecting...' : `Pay Overstay (${formatNaira(overstayKobo)})`}
+                </span>
+              </button>
+            </div>
+          )}
         </div>
       )}
 
