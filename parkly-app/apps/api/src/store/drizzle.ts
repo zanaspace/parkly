@@ -63,14 +63,20 @@ import { drizzlePasses } from './drizzle-passes.js';
 import {
   backfillCorporateMemberBookings,
   chargeOverstayToEmployer,
+  findCorporateBookingAttribution,
   findUnattributedCorporateMemberBookings,
+  getCorporateBillingEligibility,
   getCorporateFinanceSummary,
   listCorporateBookings,
   listCorporateMembersWithDetails,
   listCorporateTenantBillingSummaries,
   markCorporateBookingsInvoiced,
   markCorporateBookingsPaid,
+  NEW_TENANT_DEFAULT_CYCLE_DAYS,
+  reactivateCorporateBilling,
   recordCorporateBooking,
+  suspendCorporateBilling,
+  updateCorporateBillingSettings,
 } from './drizzle-corporate.js';
 
 const {
@@ -1859,6 +1865,11 @@ export function drizzleStore(db: Db): Store {
             primaryContactPhone: data.primaryContactPhone,
             billingTier: data.billingTier ?? 'STANDARD',
             isActive: true,
+            // New tenants default to a shorter cycle than legacy calendar-month billing (0);
+            // existing tenants are untouched since this only runs on insert.
+            billingCycleDays: data.billingCycleDays ?? NEW_TENANT_DEFAULT_CYCLE_DAYS,
+            ...(data.paymentTermsDays !== undefined && { paymentTermsDays: data.paymentTermsDays }),
+            ...(data.creditLimitKobo !== undefined && { creditLimitKobo: data.creditLimitKobo }),
           })
           .returning();
         return row as CorporateAccountRow;
@@ -2212,6 +2223,7 @@ export function drizzleStore(db: Db): Store {
         return row as CorporateFleetDriverRow;
       },
       recordBooking: (data) => recordCorporateBooking(db, data),
+      findBookingAttribution: (bookingId) => findCorporateBookingAttribution(db, bookingId),
       chargeOverstayToEmployer: (bookingId, overstayAmountKobo) =>
         chargeOverstayToEmployer(db, bookingId, overstayAmountKobo),
       listBookings: (corporateId, options) => listCorporateBookings(db, corporateId, options),
@@ -2227,6 +2239,12 @@ export function drizzleStore(db: Db): Store {
         findUnattributedCorporateMemberBookings(db, corporateId),
       backfillMemberBookings: (corporateId, companyName) =>
         backfillCorporateMemberBookings(db, corporateId, companyName),
+      updateBillingSettings: (corporateId, patch) =>
+        updateCorporateBillingSettings(db, corporateId, patch),
+      suspendBilling: (corporateId, reason) => suspendCorporateBilling(db, corporateId, reason),
+      reactivateBilling: (corporateId) => reactivateCorporateBilling(db, corporateId),
+      getBillingEligibility: (corporateId, incomingAmountKobo, at) =>
+        getCorporateBillingEligibility(db, corporateId, incomingAmountKobo, at),
     },
   };
 }

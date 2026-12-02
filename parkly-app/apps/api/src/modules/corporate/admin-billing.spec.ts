@@ -273,4 +273,240 @@ describe('Admin corporate billing console (Sprint CORP-05 admin MVP)', () => {
     );
     expect(allowedRole.status).toBe(404);
   });
+
+  it('lets ADMIN_FINANCE update a tenant’s billing cycle, payment terms and credit limit, audited', async () => {
+    const w = world();
+    const account = await w.store.corporate.createAccount({
+      slug: 'guaranty-trust',
+      legalName: 'Guaranty Trust Holding Co',
+      cacRcNumber: 'RC222222',
+      industry: 'BANKING',
+      headOfficeAddress: 'Victoria Island, Lagos',
+      primaryContactName: 'Finance Lead',
+      primaryContactEmail: 'finance@gtco.com',
+      primaryContactPhone: '+2348030009999',
+    });
+
+    const deniedRole = await w.call(
+      'PATCH',
+      `/v1/admin/corporate/tenants/${account.id}/billing-settings`,
+      { ...staff(w, 'ADMIN_OPS'), body: { billingCycleDays: 10 } },
+    );
+    expect(deniedRole.status).toBe(403);
+
+    const res = await w.call(
+      'PATCH',
+      `/v1/admin/corporate/tenants/${account.id}/billing-settings`,
+      {
+        ...staff(w, 'ADMIN_FINANCE'),
+        body: { billingCycleDays: 10, paymentTermsDays: 14, creditLimitKobo: 5_000_000 },
+      },
+    );
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      corporateId: account.id,
+      billingCycleDays: 10,
+      paymentTermsDays: 14,
+      creditLimitKobo: 5_000_000,
+      isSuspended: false,
+      suspensionReason: null,
+    });
+    expect(w.store.auditRows.at(-1)).toMatchObject({
+      action: 'corporate.billing_settings_updated',
+      entityId: account.id,
+      before: { billingCycleDays: expect.any(Number) },
+      after: { billingCycleDays: 10, paymentTermsDays: 14, creditLimitKobo: 5_000_000 },
+    });
+
+    const unknownId = '018f0000-0000-7000-8000-00000000dead';
+    const notFound = await w.call(
+      'PATCH',
+      `/v1/admin/corporate/tenants/${unknownId}/billing-settings`,
+      { ...staff(w, 'ADMIN_FINANCE'), body: { billingCycleDays: 10 } },
+    );
+    expect(notFound.status).toBe(404);
+  });
+
+  it('lets ADMIN_FINANCE suspend then reactivate a tenant’s billing, each audited', async () => {
+    const w = world();
+    const account = await w.store.corporate.createAccount({
+      slug: 'access-corp',
+      legalName: 'Access Holdings PLC',
+      cacRcNumber: 'RC333333',
+      industry: 'BANKING',
+      headOfficeAddress: 'Victoria Island, Lagos',
+      primaryContactName: 'Finance Lead',
+      primaryContactEmail: 'finance@accesscorp.com',
+      primaryContactPhone: '+2348030008888',
+    });
+
+    const deniedSuspend = await w.call(
+      'POST',
+      `/v1/admin/corporate/tenants/${account.id}/suspend`,
+      { ...staff(w, 'ADMIN_OPS'), body: { reason: 'Invoice overdue' } },
+    );
+    expect(deniedSuspend.status).toBe(403);
+
+    const suspendRes = await w.call('POST', `/v1/admin/corporate/tenants/${account.id}/suspend`, {
+      ...staff(w, 'ADMIN_FINANCE'),
+      body: { reason: 'Invoice overdue' },
+    });
+    expect(suspendRes.status).toBe(200);
+    expect(suspendRes.body).toMatchObject({
+      corporateId: account.id,
+      isSuspended: true,
+      suspensionReason: 'MANUAL',
+    });
+    expect(w.store.auditRows.at(-1)).toMatchObject({
+      action: 'corporate.billing_suspended',
+      entityId: account.id,
+      after: { isSuspended: true, reason: 'Invoice overdue' },
+    });
+
+    const deniedReactivate = await w.call(
+      'POST',
+      `/v1/admin/corporate/tenants/${account.id}/reactivate`,
+      staff(w, 'ADMIN_OPS'),
+    );
+    expect(deniedReactivate.status).toBe(403);
+
+    const reactivateRes = await w.call(
+      'POST',
+      `/v1/admin/corporate/tenants/${account.id}/reactivate`,
+      staff(w, 'ADMIN_FINANCE'),
+    );
+    expect(reactivateRes.status).toBe(200);
+    expect(reactivateRes.body).toMatchObject({
+      corporateId: account.id,
+      isSuspended: false,
+      suspensionReason: null,
+    });
+    expect(w.store.auditRows.at(-1)).toMatchObject({
+      action: 'corporate.billing_reactivated',
+      entityId: account.id,
+      after: { isSuspended: false },
+    });
+
+    const unknownId = '018f0000-0000-7000-8000-00000000dead';
+    const notFound = await w.call('POST', `/v1/admin/corporate/tenants/${unknownId}/suspend`, {
+      ...staff(w, 'ADMIN_FINANCE'),
+      body: {},
+    });
+    expect(notFound.status).toBe(404);
+  });
+});
+
+describe('getBillingEligibility branches', () => {
+  it('is eligible when there is no suspension, no overdue invoice, and no limit is set', async () => {
+    const w = world();
+    const account = await w.store.corporate.createAccount({
+      slug: 'eligible-co',
+      legalName: 'Eligible Co',
+      cacRcNumber: 'RC100001',
+      industry: 'Logistics',
+      headOfficeAddress: 'Ikeja, Lagos',
+      primaryContactName: 'Finance Lead',
+      primaryContactEmail: 'finance@eligible.co',
+      primaryContactPhone: '+2348030010001',
+    });
+
+    const result = await w.store.corporate.getBillingEligibility(account.id, 10_000);
+    expect(result).toMatchObject({ eligible: true, reason: null, limitKobo: null });
+  });
+
+  it('is ineligible with reason MANUAL when billing has been suspended by an admin', async () => {
+    const w = world();
+    const account = await w.store.corporate.createAccount({
+      slug: 'manually-suspended-co',
+      legalName: 'Manually Suspended Co',
+      cacRcNumber: 'RC100002',
+      industry: 'Logistics',
+      headOfficeAddress: 'Ikeja, Lagos',
+      primaryContactName: 'Finance Lead',
+      primaryContactEmail: 'finance@manuallysuspended.co',
+      primaryContactPhone: '+2348030010002',
+    });
+    await w.store.corporate.suspendBilling(account.id, 'MANUAL');
+
+    const result = await w.store.corporate.getBillingEligibility(account.id, 10_000);
+    expect(result).toMatchObject({ eligible: false, reason: 'MANUAL' });
+  });
+
+  it('is ineligible with reason CREDIT_LIMIT_EXCEEDED when the incoming charge would breach the limit', async () => {
+    const w = world();
+    const account = await w.store.corporate.createAccount({
+      slug: 'over-limit-co',
+      legalName: 'Over Limit Co',
+      cacRcNumber: 'RC100003',
+      industry: 'Logistics',
+      headOfficeAddress: 'Ikeja, Lagos',
+      primaryContactName: 'Finance Lead',
+      primaryContactEmail: 'finance@overlimit.co',
+      primaryContactPhone: '+2348030010003',
+    });
+    await w.store.corporate.updateBillingSettings(account.id, { creditLimitKobo: 50_000 });
+    await w.store.corporate.recordBooking({
+      corporateId: account.id,
+      bookingId: '018f0000-0000-7000-8000-0000000e0001',
+      driverUserId: '018f0000-0000-7000-8000-0000000d0001',
+      workEmail: 'driver@overlimit.co',
+      companyName: 'Over Limit Co',
+      amountKobo: 40_000,
+      serviceFeeKobo: 0,
+      vatKobo: 3_000,
+    });
+
+    const result = await w.store.corporate.getBillingEligibility(account.id, 10_000);
+    expect(result).toMatchObject({
+      eligible: false,
+      reason: 'CREDIT_LIMIT_EXCEEDED',
+      outstandingKobo: 43_000,
+      limitKobo: 50_000,
+    });
+  });
+
+  it('is ineligible with reason OVERDUE_INVOICE once an invoiced booking passes its payment terms, and persists the suspension', async () => {
+    const w = world();
+    const account = await w.store.corporate.createAccount({
+      slug: 'overdue-co',
+      legalName: 'Overdue Co',
+      cacRcNumber: 'RC100004',
+      industry: 'Logistics',
+      headOfficeAddress: 'Ikeja, Lagos',
+      primaryContactName: 'Finance Lead',
+      primaryContactEmail: 'finance@overdue.co',
+      primaryContactPhone: '+2348030010004',
+    });
+    await w.store.corporate.updateBillingSettings(account.id, { paymentTermsDays: 7 });
+    const period = new Date().toISOString().slice(0, 7);
+    await w.store.corporate.recordBooking({
+      corporateId: account.id,
+      bookingId: '018f0000-0000-7000-8000-0000000e0002',
+      driverUserId: '018f0000-0000-7000-8000-0000000d0002',
+      workEmail: 'driver@overdue.co',
+      companyName: 'Overdue Co',
+      amountKobo: 40_000,
+      serviceFeeKobo: 0,
+      vatKobo: 3_000,
+      billingPeriod: period,
+    });
+    await w.store.corporate.markBookingsInvoiced(account.id, period);
+
+    // Still within payment terms: eligible.
+    const stillOk = await w.store.corporate.getBillingEligibility(account.id, 10_000);
+    expect(stillOk).toMatchObject({ eligible: true, reason: null });
+
+    // 8 days after invoicing, past the 7-day payment terms: now overdue.
+    const pastTerms = new Date(Date.now() + 8 * 24 * 60 * 60 * 1000);
+    const overdue = await w.store.corporate.getBillingEligibility(account.id, 10_000, pastTerms);
+    expect(overdue).toMatchObject({ eligible: false, reason: 'OVERDUE_INVOICE' });
+
+    // The first detection persists the suspension, so a later check short-circuits on it too.
+    const after = await w.store.corporate.findById(account.id);
+    expect(after).toMatchObject({
+      billingSuspendedReason: 'OVERDUE_INVOICE',
+    });
+    const stillSuspended = await w.store.corporate.getBillingEligibility(account.id, 10_000);
+    expect(stillSuspended).toMatchObject({ eligible: false, reason: 'OVERDUE_INVOICE' });
+  });
 });

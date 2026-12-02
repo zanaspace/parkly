@@ -155,6 +155,14 @@ export default async function CorporateBillingPage({
                         >
                           {t.legalName}
                         </Link>
+                        {t.isSuspended && (
+                          <span
+                            className="pk-badge pk-badge--rejected"
+                            style={{ marginLeft: '0.5rem' }}
+                          >
+                            Suspended
+                          </span>
+                        )}
                         <div>
                           <Text
                             variant="caption"

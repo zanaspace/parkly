@@ -476,12 +476,16 @@ export function bookingRoutes(deps: AppDeps) {
       }
     }
 
+    let corporateBilling: {
+      tenantId: string;
+      companyName: string | null;
+      costCenterId: string | null;
+      workEmail: string | null;
+    } | null = null;
+
     if (body.corporate) {
-      const settled = await settleCorporateBooking(deps, paymentId, split.amountKobo);
       try {
         let corporateTenantId: string | null = null;
-        let costCenterId: string | null = null;
-        let workEmail: string | null = null;
         let companyName = body.corporateCompany ?? null;
 
         // 1. The driver's own verified corporate membership always wins. It must never be
@@ -554,30 +558,65 @@ export function bookingRoutes(deps: AppDeps) {
           companyName = autoAccount.legalName;
         }
 
-        if (corporateTenantId) {
+        // Gate: a suspended tenant, one past its credit limit, or one with an overdue invoice
+        // never gets a new ₦0-to-driver corporate booking — it falls back to the normal
+        // driver-paid checkout below instead, same as a booking with no corporate attribution.
+        const eligibility = await deps.store.corporate.getBillingEligibility(
+          corporateTenantId,
+          split.amountKobo,
+          now,
+        );
+        if (eligibility.eligible) {
           const member = await deps.store.corporate.findMember(corporateTenantId, driverId);
-          costCenterId = member?.costCenterId ?? null;
-          workEmail = member?.workEmail ?? null;
-          const vatKobo = Math.round(split.amountKobo * 0.075);
-
-          await deps.store.corporate.recordBooking({
-            corporateId: corporateTenantId,
-            bookingId,
-            driverUserId: driverId,
-            costCenterId,
-            workEmail,
-            companyName: companyName ?? 'Corporate Account',
-            amountKobo: split.amountKobo,
-            serviceFeeKobo: q.serviceFeeKobo,
-            vatKobo,
-          });
+          corporateBilling = {
+            tenantId: corporateTenantId,
+            companyName,
+            costCenterId: member?.costCenterId ?? null,
+            workEmail: member?.workEmail ?? null,
+          };
+        } else {
+          deps.logger.info(
+            {
+              event: 'booking.corporate_billing_declined',
+              bookingId,
+              corporateTenantId,
+              reason: eligibility.reason,
+            },
+            'corporate billing unavailable for this tenant; falling back to driver-paid checkout',
+          );
         }
       } catch (attribErr) {
+        // Resolving which employer (if any) owns this booking failed before anything was
+        // settled — fall back to the driver-paid checkout below rather than either dropping the
+        // booking or billing an unverified employer.
+        deps.logger.error(
+          { err: attribErr, bookingId },
+          'Failed to resolve corporate billing attribution; falling back to driver-paid checkout',
+        );
+      }
+    }
+
+    if (corporateBilling) {
+      const settled = await settleCorporateBooking(deps, paymentId, split.amountKobo);
+      try {
+        const vatKobo = Math.round(split.amountKobo * 0.075);
+        await deps.store.corporate.recordBooking({
+          corporateId: corporateBilling.tenantId,
+          bookingId,
+          driverUserId: driverId,
+          costCenterId: corporateBilling.costCenterId,
+          workEmail: corporateBilling.workEmail,
+          companyName: corporateBilling.companyName ?? 'Corporate Account',
+          amountKobo: split.amountKobo,
+          serviceFeeKobo: q.serviceFeeKobo,
+          vatKobo,
+        });
+      } catch (recordErr) {
         // The booking and payment already succeeded; a billing-attribution failure must not
         // undo that. But it silently drops a company's charge, so it's an error, not a warning
         // — the admin "unattributed bookings" backfill is the recovery path for this booking.
         deps.logger.error(
-          { err: attribErr, bookingId },
+          { err: recordErr, bookingId },
           'Failed to record corporate booking attribution',
         );
       }
@@ -602,6 +641,8 @@ export function bookingRoutes(deps: AppDeps) {
       };
     }
 
+    // Also reached when `body.corporate` was never set, or when corporate billing above was
+    // declined (suspended tenant, over its credit limit, or an overdue invoice).
     let payment: PaymentRow;
     try {
       const checkout = await deps.payments.initialize({
@@ -1468,11 +1509,35 @@ export function bookingRoutes(deps: AppDeps) {
         }
 
         // A booking originally sponsored by an employer keeps that promise for an overstay too:
-        // the charge is added to the company's bill, never the driver's card.
-        const attribution = await deps.store.corporate.chargeOverstayToEmployer(
-          booking.id,
-          session.overstayAmountKobo,
-        );
+        // the charge is added to the company's bill, never the driver's card — unless that
+        // employer is now suspended, over its credit limit, or has an overdue invoice, in which
+        // case this overstay falls back to the driver-paid flow below instead.
+        const existingAttribution = await deps.store.corporate.findBookingAttribution(booking.id);
+        const overstayEligibility = existingAttribution
+          ? await deps.store.corporate.getBillingEligibility(
+              existingAttribution.corporateId,
+              session.overstayAmountKobo,
+              now,
+            )
+          : null;
+        if (existingAttribution && !overstayEligibility?.eligible) {
+          deps.logger.info(
+            {
+              event: 'booking.corporate_overstay_declined',
+              bookingId: booking.id,
+              corporateId: existingAttribution.corporateId,
+              reason: overstayEligibility?.reason,
+            },
+            'corporate billing unavailable for this overstay; falling back to driver-paid checkout',
+          );
+        }
+        const attribution =
+          existingAttribution && overstayEligibility?.eligible
+            ? await deps.store.corporate.chargeOverstayToEmployer(
+                booking.id,
+                session.overstayAmountKobo,
+              )
+            : null;
         if (attribution) {
           const corpLot = await lotOf(booking.lotId);
           const corpPayout = await deps.store.payoutAccounts.find(corpLot.operatorId);

@@ -11,7 +11,12 @@ import type {
   CorporateTenantBillingSummary,
   CorporateUnattributedBooking,
 } from '@parkly/contracts';
-import type { CorporateBookingRow } from './types.js';
+import type {
+  CorporateAccountRow,
+  CorporateBillingEligibility,
+  CorporateBillingSuspensionReason,
+  CorporateBookingRow,
+} from './types.js';
 
 const {
   corporateBookings,
@@ -25,8 +30,193 @@ const {
 
 const BILLABLE_BOOKING_STATUSES = ['CONFIRMED', 'CHECKED_IN', 'COMPLETED'] as const;
 
+/** A brand-new corporate tenant defaults to a shorter cycle than legacy calendar-month billing. */
+export const NEW_TENANT_DEFAULT_CYCLE_DAYS = 14;
+
 export function currentBillingPeriod(d: Date = new Date()): string {
   return d.toISOString().slice(0, 7);
+}
+
+/**
+ * Resolves the billing-period key, start and end for a tenant at a point in time. A tenant with
+ * `billingCycleDays === 0` (every tenant, until an admin opts it into a custom cycle) stays on
+ * legacy calendar-month billing, keyed `YYYY-MM` exactly like `currentBillingPeriod()` above — no
+ * day-count drift, and the period key format never changes for a tenant that hasn't been
+ * reconfigured. A positive `billingCycleDays` is a rolling cycle anchored at `billingAnchorAt`,
+ * keyed by its start date (`YYYY-MM-DD`).
+ */
+export function resolveBillingPeriod(
+  account: Pick<CorporateAccountRow, 'billingCycleDays' | 'billingAnchorAt'>,
+  at: Date = new Date(),
+): { periodKey: string; periodStart: Date; periodEnd: Date } {
+  if (account.billingCycleDays <= 0) {
+    return {
+      periodKey: currentBillingPeriod(at),
+      periodStart: new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), 1)),
+      periodEnd: new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1)),
+    };
+  }
+
+  const cycleMs = account.billingCycleDays * 24 * 60 * 60 * 1000;
+  const anchorMs = account.billingAnchorAt.getTime();
+  const cycleIndex = Math.floor((at.getTime() - anchorMs) / cycleMs);
+  const periodStart = new Date(anchorMs + cycleIndex * cycleMs);
+  const periodEnd = new Date(periodStart.getTime() + cycleMs);
+  return { periodKey: periodStart.toISOString().slice(0, 10), periodStart, periodEnd };
+}
+
+async function fetchCorporateAccount(db: Db, corporateId: string): Promise<CorporateAccountRow> {
+  const [account] = await db
+    .select()
+    .from(corporateAccounts)
+    .where(eq(corporateAccounts.id, corporateId));
+  if (!account) throw new Error(`Corporate account ${corporateId} not found`);
+  return account as CorporateAccountRow;
+}
+
+/** Total outstanding (ACCRUED+INVOICED) exposure across every period for one tenant. */
+async function sumOutstandingCorporateExposure(db: Db, corporateId: string): Promise<number> {
+  const rows = await db
+    .select({ amountKobo: corporateBookings.amountKobo, vatKobo: corporateBookings.vatKobo })
+    .from(corporateBookings)
+    .where(
+      and(
+        eq(corporateBookings.corporateId, corporateId),
+        inArray(corporateBookings.status, ['ACCRUED', 'INVOICED']),
+      ),
+    );
+  return rows.reduce((sum, r) => sum + r.amountKobo + r.vatKobo, 0);
+}
+
+/**
+ * Whether a tenant may be billed `incomingAmountKobo` more right now (checked before settling a
+ * corporate booking or overstay charge): false if manually suspended, if an invoiced period is
+ * overdue past its payment terms (which also persists the suspension, so it's visible and
+ * doesn't need recomputing on every call), or if it would push total outstanding exposure past
+ * the tenant's credit limit.
+ */
+export async function getCorporateBillingEligibility(
+  db: Db,
+  corporateId: string,
+  incomingAmountKobo: number,
+  at: Date = new Date(),
+): Promise<CorporateBillingEligibility> {
+  const account = await fetchCorporateAccount(db, corporateId);
+  const { periodKey, periodStart, periodEnd } = resolveBillingPeriod(account, at);
+
+  if (account.billingSuspendedAt) {
+    return {
+      eligible: false,
+      reason: account.billingSuspendedReason ?? 'MANUAL',
+      outstandingKobo: await sumOutstandingCorporateExposure(db, corporateId),
+      limitKobo: account.creditLimitKobo,
+      periodKey,
+      periodStart,
+      periodEnd,
+    };
+  }
+
+  const invoicedRows = await db
+    .select({ invoicedAt: corporateBookings.invoicedAt })
+    .from(corporateBookings)
+    .where(
+      and(eq(corporateBookings.corporateId, corporateId), eq(corporateBookings.status, 'INVOICED')),
+    );
+  const termsMs = account.paymentTermsDays * 24 * 60 * 60 * 1000;
+  const isOverdue = invoicedRows.some(
+    (r) => r.invoicedAt && at.getTime() - r.invoicedAt.getTime() > termsMs,
+  );
+  const outstandingKobo = await sumOutstandingCorporateExposure(db, corporateId);
+
+  if (isOverdue) {
+    await db
+      .update(corporateAccounts)
+      .set({ billingSuspendedAt: at, billingSuspendedReason: 'OVERDUE_INVOICE' })
+      .where(eq(corporateAccounts.id, corporateId));
+    return {
+      eligible: false,
+      reason: 'OVERDUE_INVOICE',
+      outstandingKobo,
+      limitKobo: account.creditLimitKobo,
+      periodKey,
+      periodStart,
+      periodEnd,
+    };
+  }
+
+  if (
+    account.creditLimitKobo !== null &&
+    outstandingKobo + incomingAmountKobo > account.creditLimitKobo
+  ) {
+    return {
+      eligible: false,
+      reason: 'CREDIT_LIMIT_EXCEEDED',
+      outstandingKobo,
+      limitKobo: account.creditLimitKobo,
+      periodKey,
+      periodStart,
+      periodEnd,
+    };
+  }
+
+  return {
+    eligible: true,
+    reason: null,
+    outstandingKobo,
+    limitKobo: account.creditLimitKobo,
+    periodKey,
+    periodStart,
+    periodEnd,
+  };
+}
+
+export async function updateCorporateBillingSettings(
+  db: Db,
+  corporateId: string,
+  patch: { billingCycleDays?: number; paymentTermsDays?: number; creditLimitKobo?: number | null },
+): Promise<CorporateAccountRow> {
+  const [row] = await db
+    .update(corporateAccounts)
+    .set({
+      ...(patch.billingCycleDays !== undefined && {
+        billingCycleDays: patch.billingCycleDays,
+        billingAnchorAt: new Date(),
+      }),
+      ...(patch.paymentTermsDays !== undefined && { paymentTermsDays: patch.paymentTermsDays }),
+      ...(patch.creditLimitKobo !== undefined && { creditLimitKobo: patch.creditLimitKobo }),
+      updatedAt: new Date(),
+    })
+    .where(eq(corporateAccounts.id, corporateId))
+    .returning();
+  if (!row) throw new Error(`Corporate account ${corporateId} not found`);
+  return row as CorporateAccountRow;
+}
+
+export async function suspendCorporateBilling(
+  db: Db,
+  corporateId: string,
+  reason: CorporateBillingSuspensionReason = 'MANUAL',
+): Promise<CorporateAccountRow> {
+  const [row] = await db
+    .update(corporateAccounts)
+    .set({ billingSuspendedAt: new Date(), billingSuspendedReason: reason, updatedAt: new Date() })
+    .where(eq(corporateAccounts.id, corporateId))
+    .returning();
+  if (!row) throw new Error(`Corporate account ${corporateId} not found`);
+  return row as CorporateAccountRow;
+}
+
+export async function reactivateCorporateBilling(
+  db: Db,
+  corporateId: string,
+): Promise<CorporateAccountRow> {
+  const [row] = await db
+    .update(corporateAccounts)
+    .set({ billingSuspendedAt: null, billingSuspendedReason: null, updatedAt: new Date() })
+    .where(eq(corporateAccounts.id, corporateId))
+    .returning();
+  if (!row) throw new Error(`Corporate account ${corporateId} not found`);
+  return row as CorporateAccountRow;
 }
 
 export async function recordCorporateBooking(
@@ -46,7 +236,9 @@ export async function recordCorporateBooking(
     status?: CorporateBookingStatus;
   },
 ): Promise<CorporateBookingRow> {
-  const period = data.billingPeriod ?? currentBillingPeriod();
+  const period =
+    data.billingPeriod ??
+    resolveBillingPeriod(await fetchCorporateAccount(db, data.corporateId)).periodKey;
   const serviceFee = data.serviceFeeKobo ?? 0;
   const vat = data.vatKobo ?? Math.round(data.amountKobo * 0.075);
 
@@ -69,6 +261,18 @@ export async function recordCorporateBooking(
     .returning();
 
   return row as CorporateBookingRow;
+}
+
+/** Which tenant (if any) a booking is already attributed to, without mutating anything. */
+export async function findCorporateBookingAttribution(
+  db: Db,
+  bookingId: string,
+): Promise<{ corporateId: string } | null> {
+  const [row] = await db
+    .select({ corporateId: corporateBookings.corporateId })
+    .from(corporateBookings)
+    .where(eq(corporateBookings.bookingId, bookingId));
+  return row ?? null;
 }
 
 /**
@@ -183,7 +387,8 @@ export async function getCorporateFinanceSummary(
   corporateId: string,
   billingPeriod?: string,
 ): Promise<CorporateFinanceSummary> {
-  const period = billingPeriod ?? currentBillingPeriod();
+  const period =
+    billingPeriod ?? resolveBillingPeriod(await fetchCorporateAccount(db, corporateId)).periodKey;
 
   const bookingRows = await db
     .select({
@@ -270,93 +475,121 @@ export async function getCorporateFinanceSummary(
   };
 }
 
-/** Every active corporate tenant's accrual/invoiced/paid rollup for one billing period (admin console). */
+type TenantBillingBucket = {
+  accruedCount: number;
+  accruedAmountKobo: number;
+  invoicedCount: number;
+  invoicedAmountKobo: number;
+  paidCount: number;
+  paidAmountKobo: number;
+  drivers: Set<string>;
+  lastBookingAt: Date | null;
+};
+
+function emptyTenantBillingBucket(): TenantBillingBucket {
+  return {
+    accruedCount: 0,
+    accruedAmountKobo: 0,
+    invoicedCount: 0,
+    invoicedAmountKobo: 0,
+    paidCount: 0,
+    paidAmountKobo: 0,
+    drivers: new Set<string>(),
+    lastBookingAt: null,
+  };
+}
+
+function addToTenantBillingBucket(
+  bucket: TenantBillingBucket,
+  b: {
+    driverUserId: string;
+    amountKobo: number;
+    vatKobo: number;
+    status: CorporateBookingStatus;
+    createdAt: Date;
+  },
+): void {
+  const total = b.amountKobo + b.vatKobo;
+  bucket.drivers.add(b.driverUserId);
+  if (!bucket.lastBookingAt || b.createdAt > bucket.lastBookingAt) {
+    bucket.lastBookingAt = b.createdAt;
+  }
+  if (b.status === 'ACCRUED') {
+    bucket.accruedCount += 1;
+    bucket.accruedAmountKobo += total;
+  } else if (b.status === 'INVOICED') {
+    bucket.invoicedCount += 1;
+    bucket.invoicedAmountKobo += total;
+  } else {
+    bucket.paidCount += 1;
+    bucket.paidAmountKobo += total;
+  }
+}
+
+/**
+ * Every active corporate tenant's accrual/invoiced/paid rollup for one billing period (admin
+ * console). When `billingPeriod` is omitted, each tenant's own *current* period is resolved from
+ * its own billing cycle (tenants can have different cycle lengths/anchors), rather than one
+ * global period string.
+ */
 export async function listCorporateTenantBillingSummaries(
   db: Db,
   billingPeriod?: string,
+  at: Date = new Date(),
 ): Promise<CorporateTenantBillingSummary[]> {
-  const period = billingPeriod ?? currentBillingPeriod();
-
   const accounts = await db
     .select()
     .from(corporateAccounts)
     .where(eq(corporateAccounts.isActive, true));
   if (accounts.length === 0) return [];
 
-  const periodBookings = await db
-    .select({
-      corporateId: corporateBookings.corporateId,
-      driverUserId: corporateBookings.driverUserId,
-      amountKobo: corporateBookings.amountKobo,
-      vatKobo: corporateBookings.vatKobo,
-      status: corporateBookings.status,
-      createdAt: corporateBookings.createdAt,
-    })
-    .from(corporateBookings)
-    .where(eq(corporateBookings.billingPeriod, period));
+  const results: CorporateTenantBillingSummary[] = [];
 
-  type Bucket = {
-    accruedCount: number;
-    accruedAmountKobo: number;
-    invoicedCount: number;
-    invoicedAmountKobo: number;
-    paidCount: number;
-    paidAmountKobo: number;
-    drivers: Set<string>;
-    lastBookingAt: Date | null;
-  };
-  const byTenant = new Map<string, Bucket>();
+  for (const a of accounts as CorporateAccountRow[]) {
+    const period = billingPeriod ?? resolveBillingPeriod(a, at).periodKey;
+    const periodBookings = await db
+      .select({
+        driverUserId: corporateBookings.driverUserId,
+        amountKobo: corporateBookings.amountKobo,
+        vatKobo: corporateBookings.vatKobo,
+        status: corporateBookings.status,
+        createdAt: corporateBookings.createdAt,
+      })
+      .from(corporateBookings)
+      .where(
+        and(eq(corporateBookings.corporateId, a.id), eq(corporateBookings.billingPeriod, period)),
+      );
 
-  for (const b of periodBookings) {
-    const bucket = byTenant.get(b.corporateId) ?? {
-      accruedCount: 0,
-      accruedAmountKobo: 0,
-      invoicedCount: 0,
-      invoicedAmountKobo: 0,
-      paidCount: 0,
-      paidAmountKobo: 0,
-      drivers: new Set<string>(),
-      lastBookingAt: null,
-    };
-    const total = b.amountKobo + b.vatKobo;
-    bucket.drivers.add(b.driverUserId);
-    if (!bucket.lastBookingAt || b.createdAt > bucket.lastBookingAt) {
-      bucket.lastBookingAt = b.createdAt;
-    }
-    if (b.status === 'ACCRUED') {
-      bucket.accruedCount += 1;
-      bucket.accruedAmountKobo += total;
-    } else if (b.status === 'INVOICED') {
-      bucket.invoicedCount += 1;
-      bucket.invoicedAmountKobo += total;
-    } else {
-      bucket.paidCount += 1;
-      bucket.paidAmountKobo += total;
-    }
-    byTenant.set(b.corporateId, bucket);
+    const bucket = emptyTenantBillingBucket();
+    for (const b of periodBookings) addToTenantBillingBucket(bucket, b);
+
+    const outstandingKobo = await sumOutstandingCorporateExposure(db, a.id);
+
+    results.push({
+      corporateId: a.id,
+      slug: a.slug,
+      legalName: a.legalName,
+      billingTier: a.billingTier,
+      isActive: a.isActive,
+      billingPeriod: period,
+      accruedCount: bucket.accruedCount,
+      accruedAmountKobo: bucket.accruedAmountKobo,
+      invoicedCount: bucket.invoicedCount,
+      invoicedAmountKobo: bucket.invoicedAmountKobo,
+      paidCount: bucket.paidCount,
+      paidAmountKobo: bucket.paidAmountKobo,
+      activeDrivers: bucket.drivers.size,
+      lastBookingAt: bucket.lastBookingAt ? bucket.lastBookingAt.toISOString() : null,
+      billingCycleDays: a.billingCycleDays,
+      paymentTermsDays: a.paymentTermsDays,
+      creditLimitKobo: a.creditLimitKobo,
+      outstandingKobo,
+      isSuspended: a.billingSuspendedAt !== null,
+      suspensionReason: a.billingSuspendedReason,
+    });
   }
 
-  return accounts
-    .map((a) => {
-      const bucket = byTenant.get(a.id);
-      return {
-        corporateId: a.id,
-        slug: a.slug,
-        legalName: a.legalName,
-        billingTier: a.billingTier,
-        isActive: a.isActive,
-        billingPeriod: period,
-        accruedCount: bucket?.accruedCount ?? 0,
-        accruedAmountKobo: bucket?.accruedAmountKobo ?? 0,
-        invoicedCount: bucket?.invoicedCount ?? 0,
-        invoicedAmountKobo: bucket?.invoicedAmountKobo ?? 0,
-        paidCount: bucket?.paidCount ?? 0,
-        paidAmountKobo: bucket?.paidAmountKobo ?? 0,
-        activeDrivers: bucket?.drivers.size ?? 0,
-        lastBookingAt: bucket?.lastBookingAt ? bucket.lastBookingAt.toISOString() : null,
-      };
-    })
-    .sort((a, b) => b.accruedAmountKobo - a.accruedAmountKobo);
+  return results.sort((a, b) => b.accruedAmountKobo - a.accruedAmountKobo);
 }
 
 /** Bulk-transitions a tenant's ACCRUED bookings for a period to INVOICED; returns what moved. */
@@ -367,7 +600,7 @@ export async function markCorporateBookingsInvoiced(
 ): Promise<{ count: number; amountKobo: number }> {
   const rows = await db
     .update(corporateBookings)
-    .set({ status: 'INVOICED' })
+    .set({ status: 'INVOICED', invoicedAt: new Date() })
     .where(
       and(
         eq(corporateBookings.corporateId, corporateId),
@@ -466,12 +699,13 @@ export async function backfillCorporateMemberBookings(
     .where(and(eq(corporateMembers.corporateId, corporateId), eq(corporateMembers.isActive, true)));
   const costCenterByUser = new Map(members.map((m) => [m.userId, m.costCenterId]));
 
+  const account = await fetchCorporateAccount(db, corporateId);
   const unattributed = await findUnattributedCorporateMemberBookings(db, corporateId);
   let count = 0;
   let amountKobo = 0;
 
   for (const b of unattributed) {
-    const billingPeriod = b.createdAt.slice(0, 7);
+    const billingPeriod = resolveBillingPeriod(account, new Date(b.createdAt)).periodKey;
     const vatKobo = Math.round(b.priceKobo * 0.075);
     try {
       await recordCorporateBooking(db, {

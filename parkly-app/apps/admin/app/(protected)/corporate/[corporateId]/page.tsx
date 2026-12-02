@@ -8,6 +8,7 @@ import { Text } from '@parkly/ui';
 import Link from 'next/link';
 import { CorporateBackfillAction } from '../../../../components/corporate-backfill-action';
 import { CorporateBillingAction } from '../../../../components/corporate-billing-action';
+import { CorporateBillingSettings } from '../../../../components/corporate-billing-settings';
 import { apiFetch } from '../../../../lib/api';
 import { requireAccess } from '../../../../lib/auth/session';
 import { billingPeriodLabel, readBillingPeriod } from '../../../../lib/corporate/period';
@@ -137,6 +138,16 @@ export default async function CorporateTenantBillingPage({
         corporateId={corporateId}
         bookingsCount={unattributed.length}
         amountKobo={unattributedAmountKobo}
+      />
+
+      <CorporateBillingSettings
+        corporateId={corporateId}
+        billingCycleDays={tenant.billingCycleDays}
+        paymentTermsDays={tenant.paymentTermsDays}
+        creditLimitKobo={tenant.creditLimitKobo}
+        outstandingKobo={tenant.outstandingKobo}
+        isSuspended={tenant.isSuspended}
+        suspensionReason={tenant.suspensionReason}
       />
 
       <div className="pk-stat-grid">

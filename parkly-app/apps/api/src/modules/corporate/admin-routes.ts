@@ -1,12 +1,15 @@
 import { createRoute, OpenAPIHono, z } from '@hono/zod-openapi';
 import {
   BackfillCorporateBookingsResponseSchema,
+  CorporateBillingSettingsResponseSchema,
   CorporateBookingItemSchema,
   CorporateFinanceSummarySchema,
   ListCorporateTenantBillingResponseSchema,
   ListCorporateUnattributedBookingsResponseSchema,
   MarkCorporateBillingRequestSchema,
   MarkCorporateBillingResponseSchema,
+  SuspendCorporateBillingRequestSchema,
+  UpdateCorporateBillingSettingsRequestSchema,
 } from '@parkly/contracts';
 import type { AppDeps } from '../../app.js';
 import { authenticate, authorize, loadActor, type AuthEnv } from '../../auth/context.js';
@@ -14,12 +17,31 @@ import { audit } from '../../lib/audit.js';
 import { ApiError } from '../../lib/errors.js';
 
 const json = <T>(schema: T) => ({ content: { 'application/json': { schema } } });
+// 'YYYY-MM' for legacy calendar-month tenants, 'YYYY-MM-DD' (cycle start date) for tenants on a
+// custom billing cycle.
+const PERIOD_REGEX = /^\d{4}-\d{2}(-\d{2})?$/;
 const periodQuery = z.object({
-  period: z
-    .string()
-    .regex(/^\d{4}-\d{2}$/)
-    .optional(),
+  period: z.string().regex(PERIOD_REGEX).optional(),
 });
+
+function billingSettingsResponse(account: {
+  id: string;
+  billingCycleDays: number;
+  paymentTermsDays: number;
+  creditLimitKobo: number | null;
+  billingSuspendedAt: Date | null;
+  billingSuspendedReason: string | null;
+}) {
+  return {
+    corporateId: account.id,
+    billingCycleDays: account.billingCycleDays,
+    paymentTermsDays: account.paymentTermsDays,
+    creditLimitKobo: account.creditLimitKobo,
+    isSuspended: account.billingSuspendedAt !== null,
+    suspensionReason: account.billingSuspendedReason as
+      'MANUAL' | 'OVERDUE_INVOICE' | 'CREDIT_LIMIT_EXCEEDED' | null,
+  };
+}
 
 async function requireTenant(deps: AppDeps, corporateId: string) {
   const account = await deps.store.corporate.findById(corporateId);
@@ -81,10 +103,7 @@ export function adminCorporateBillingRoutes(deps: AppDeps) {
           limit: z.coerce.number().int().min(1).max(100).default(50).optional(),
           offset: z.coerce.number().int().min(0).default(0).optional(),
           status: z.enum(['ACCRUED', 'INVOICED', 'PAID']).optional(),
-          period: z
-            .string()
-            .regex(/^\d{4}-\d{2}$/)
-            .optional(),
+          period: z.string().regex(PERIOD_REGEX).optional(),
         }),
       },
       responses: {
@@ -322,6 +341,116 @@ export function adminCorporateBillingRoutes(deps: AppDeps) {
         },
         200,
       );
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: 'patch',
+      path: '/admin/corporate/tenants/{corporateId}/billing-settings',
+      tags: ['admin', 'corporate'],
+      summary: "Set a tenant's billing cycle length, payment terms and/or credit limit",
+      security: [{ bearerAuth: [] }],
+      middleware: [authenticate(deps.verifyToken), loadActor(deps.store)],
+      request: {
+        params: z.object({ corporateId: z.string().min(1) }),
+        body: {
+          content: { 'application/json': { schema: UpdateCorporateBillingSettingsRequestSchema } },
+        },
+      },
+      responses: {
+        200: {
+          description: 'Billing settings updated',
+          ...json(CorporateBillingSettingsResponseSchema),
+        },
+        404: { description: 'Tenant not found' },
+      },
+    }),
+    async (c) => {
+      authorize(c, deps.logger, 'corporate:billing:configure', {});
+      const { corporateId } = c.req.valid('param');
+      const patch = c.req.valid('json');
+      const before = await requireTenant(deps, corporateId);
+
+      const after = await deps.store.corporate.updateBillingSettings(corporateId, patch);
+      await audit(c, deps, {
+        action: 'corporate.billing_settings_updated',
+        entityType: 'corporate_account',
+        entityId: corporateId,
+        before: billingSettingsResponse(before),
+        after: billingSettingsResponse(after),
+      });
+
+      return c.json(billingSettingsResponse(after), 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: '/admin/corporate/tenants/{corporateId}/suspend',
+      tags: ['admin', 'corporate'],
+      summary: 'Suspend corporate billing for a tenant (no new employer-billed bookings)',
+      security: [{ bearerAuth: [] }],
+      middleware: [authenticate(deps.verifyToken), loadActor(deps.store)],
+      request: {
+        params: z.object({ corporateId: z.string().min(1) }),
+        body: { content: { 'application/json': { schema: SuspendCorporateBillingRequestSchema } } },
+      },
+      responses: {
+        200: { description: 'Billing suspended', ...json(CorporateBillingSettingsResponseSchema) },
+        404: { description: 'Tenant not found' },
+      },
+    }),
+    async (c) => {
+      authorize(c, deps.logger, 'corporate:billing:configure', {});
+      const { corporateId } = c.req.valid('param');
+      const { reason } = c.req.valid('json');
+      await requireTenant(deps, corporateId);
+
+      const after = await deps.store.corporate.suspendBilling(corporateId, 'MANUAL');
+      await audit(c, deps, {
+        action: 'corporate.billing_suspended',
+        entityType: 'corporate_account',
+        entityId: corporateId,
+        after: { ...billingSettingsResponse(after), reason: reason ?? null },
+      });
+
+      return c.json(billingSettingsResponse(after), 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: '/admin/corporate/tenants/{corporateId}/reactivate',
+      tags: ['admin', 'corporate'],
+      summary: "Clear a tenant's billing suspension",
+      security: [{ bearerAuth: [] }],
+      middleware: [authenticate(deps.verifyToken), loadActor(deps.store)],
+      request: { params: z.object({ corporateId: z.string().min(1) }) },
+      responses: {
+        200: {
+          description: 'Billing reactivated',
+          ...json(CorporateBillingSettingsResponseSchema),
+        },
+        404: { description: 'Tenant not found' },
+      },
+    }),
+    async (c) => {
+      authorize(c, deps.logger, 'corporate:billing:configure', {});
+      const { corporateId } = c.req.valid('param');
+      await requireTenant(deps, corporateId);
+
+      const after = await deps.store.corporate.reactivateBilling(corporateId);
+      await audit(c, deps, {
+        action: 'corporate.billing_reactivated',
+        entityType: 'corporate_account',
+        entityId: corporateId,
+        after: billingSettingsResponse(after),
+      });
+
+      return c.json(billingSettingsResponse(after), 200);
     },
   );
 

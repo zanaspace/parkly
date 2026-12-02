@@ -14,6 +14,7 @@ import {
   type AuditRow,
   type DataRequestRow,
   type CorporateAccountRow,
+  type CorporateBillingSuspensionReason,
   type CorporateBookingRow,
   type CorporateBrandingRow,
   type CorporateCostCenterRow,
@@ -58,6 +59,29 @@ type Consent = { userId: string; type: ConsentType; version: string; granted: bo
 
 const isOpenDsr = (r: { status: DataRequestRow['status'] }) =>
   r.status === 'OPEN' || r.status === 'IN_PROGRESS';
+
+/** A brand-new corporate tenant defaults to a shorter cycle than legacy calendar-month billing. */
+const NEW_TENANT_DEFAULT_CYCLE_DAYS = 14;
+
+/** Mirrors `resolveBillingPeriod` in drizzle-corporate.ts (duplicated to keep this store DB-free). */
+function resolveBillingPeriod(
+  account: Pick<CorporateAccountRow, 'billingCycleDays' | 'billingAnchorAt'>,
+  at: Date = new Date(),
+): { periodKey: string; periodStart: Date; periodEnd: Date } {
+  if (account.billingCycleDays <= 0) {
+    return {
+      periodKey: at.toISOString().slice(0, 7),
+      periodStart: new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), 1)),
+      periodEnd: new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1)),
+    };
+  }
+  const cycleMs = account.billingCycleDays * 24 * 60 * 60 * 1000;
+  const anchorMs = account.billingAnchorAt.getTime();
+  const cycleIndex = Math.floor((at.getTime() - anchorMs) / cycleMs);
+  const periodStart = new Date(anchorMs + cycleIndex * cycleMs);
+  const periodEnd = new Date(periodStart.getTime() + cycleMs);
+  return { periodKey: periodStart.toISOString().slice(0, 10), periodStart, periodEnd };
+}
 
 /** In-memory Store for route tests. Mirrors the DB constraints the API relies on. */
 export class MemoryStore implements Store {
@@ -1497,6 +1521,12 @@ export class MemoryStore implements Store {
         primaryContactPhone: data.primaryContactPhone,
         billingTier: data.billingTier ?? 'STANDARD',
         isActive: true,
+        billingCycleDays: data.billingCycleDays ?? NEW_TENANT_DEFAULT_CYCLE_DAYS,
+        billingAnchorAt: now,
+        paymentTermsDays: data.paymentTermsDays ?? 7,
+        creditLimitKobo: data.creditLimitKobo ?? null,
+        billingSuspendedAt: null,
+        billingSuspendedReason: null,
         createdAt: now,
         updatedAt: now,
       };
@@ -1782,7 +1812,9 @@ export class MemoryStore implements Store {
       return { ...updated };
     },
     recordBooking: async (data) => {
-      const period = data.billingPeriod ?? new Date().toISOString().slice(0, 7);
+      const account = this.corporateAccountRows.get(data.corporateId);
+      if (!account) throw new Error(`Corporate account ${data.corporateId} not found`);
+      const period = data.billingPeriod ?? resolveBillingPeriod(account).periodKey;
       const serviceFee = data.serviceFeeKobo ?? 0;
       const vat = data.vatKobo ?? Math.round(data.amountKobo * 0.075);
       const row: CorporateBookingRow = {
@@ -1798,10 +1830,17 @@ export class MemoryStore implements Store {
         vatKobo: vat,
         billingPeriod: period,
         status: data.status ?? 'ACCRUED',
+        invoicedAt: null,
         createdAt: new Date(),
       };
       this.corporateBookingRows.set(row.id, row);
       return { ...row };
+    },
+    findBookingAttribution: async (bookingId) => {
+      const row = Array.from(this.corporateBookingRows.values()).find(
+        (b) => b.bookingId === bookingId,
+      );
+      return row ? { corporateId: row.corporateId } : null;
     },
     chargeOverstayToEmployer: async (bookingId, overstayAmountKobo) => {
       const row = Array.from(this.corporateBookingRows.values()).find(
@@ -1869,7 +1908,9 @@ export class MemoryStore implements Store {
       return results;
     },
     getFinanceSummary: async (corporateId, billingPeriod) => {
-      const period = billingPeriod ?? new Date().toISOString().slice(0, 7);
+      const account = this.corporateAccountRows.get(corporateId);
+      const fallback = { billingCycleDays: 0, billingAnchorAt: new Date() };
+      const period = billingPeriod ?? resolveBillingPeriod(account ?? fallback).periodKey;
       const bookings = Array.from(this.corporateBookingRows.values()).filter(
         (b) => b.corporateId === corporateId && b.billingPeriod === period,
       );
@@ -1934,7 +1975,6 @@ export class MemoryStore implements Store {
       };
     },
     listTenantBillingSummaries: async (billingPeriod) => {
-      const period = billingPeriod ?? new Date().toISOString().slice(0, 7);
       const accounts = Array.from(this.corporateAccountRows.values()).filter((a) => a.isActive);
 
       type Bucket = {
@@ -1947,41 +1987,48 @@ export class MemoryStore implements Store {
         drivers: Set<string>;
         lastBookingAt: Date | null;
       };
-      const byTenant = new Map<string, Bucket>();
+      const emptyBucket = (): Bucket => ({
+        accruedCount: 0,
+        accruedAmountKobo: 0,
+        invoicedCount: 0,
+        invoicedAmountKobo: 0,
+        paidCount: 0,
+        paidAmountKobo: 0,
+        drivers: new Set<string>(),
+        lastBookingAt: null,
+      });
 
-      for (const b of this.corporateBookingRows.values()) {
-        if (b.billingPeriod !== period) continue;
-        const bucket = byTenant.get(b.corporateId) ?? {
-          accruedCount: 0,
-          accruedAmountKobo: 0,
-          invoicedCount: 0,
-          invoicedAmountKobo: 0,
-          paidCount: 0,
-          paidAmountKobo: 0,
-          drivers: new Set<string>(),
-          lastBookingAt: null,
-        };
-        const total = b.amountKobo + b.vatKobo;
-        bucket.drivers.add(b.driverUserId);
-        if (!bucket.lastBookingAt || b.createdAt > bucket.lastBookingAt) {
-          bucket.lastBookingAt = b.createdAt;
-        }
-        if (b.status === 'ACCRUED') {
-          bucket.accruedCount += 1;
-          bucket.accruedAmountKobo += total;
-        } else if (b.status === 'INVOICED') {
-          bucket.invoicedCount += 1;
-          bucket.invoicedAmountKobo += total;
-        } else {
-          bucket.paidCount += 1;
-          bucket.paidAmountKobo += total;
-        }
-        byTenant.set(b.corporateId, bucket);
-      }
+      const allBookings = Array.from(this.corporateBookingRows.values());
 
       return accounts
         .map((a) => {
-          const bucket = byTenant.get(a.id);
+          const period = billingPeriod ?? resolveBillingPeriod(a).periodKey;
+          const bucket = emptyBucket();
+          let outstandingKobo = 0;
+
+          for (const b of allBookings) {
+            if (b.corporateId !== a.id) continue;
+            if (b.status === 'ACCRUED' || b.status === 'INVOICED') {
+              outstandingKobo += b.amountKobo + b.vatKobo;
+            }
+            if (b.billingPeriod !== period) continue;
+            const total = b.amountKobo + b.vatKobo;
+            bucket.drivers.add(b.driverUserId);
+            if (!bucket.lastBookingAt || b.createdAt > bucket.lastBookingAt) {
+              bucket.lastBookingAt = b.createdAt;
+            }
+            if (b.status === 'ACCRUED') {
+              bucket.accruedCount += 1;
+              bucket.accruedAmountKobo += total;
+            } else if (b.status === 'INVOICED') {
+              bucket.invoicedCount += 1;
+              bucket.invoicedAmountKobo += total;
+            } else {
+              bucket.paidCount += 1;
+              bucket.paidAmountKobo += total;
+            }
+          }
+
           return {
             corporateId: a.id,
             slug: a.slug,
@@ -1989,14 +2036,20 @@ export class MemoryStore implements Store {
             billingTier: a.billingTier,
             isActive: a.isActive,
             billingPeriod: period,
-            accruedCount: bucket?.accruedCount ?? 0,
-            accruedAmountKobo: bucket?.accruedAmountKobo ?? 0,
-            invoicedCount: bucket?.invoicedCount ?? 0,
-            invoicedAmountKobo: bucket?.invoicedAmountKobo ?? 0,
-            paidCount: bucket?.paidCount ?? 0,
-            paidAmountKobo: bucket?.paidAmountKobo ?? 0,
-            activeDrivers: bucket?.drivers.size ?? 0,
-            lastBookingAt: bucket?.lastBookingAt ? bucket.lastBookingAt.toISOString() : null,
+            accruedCount: bucket.accruedCount,
+            accruedAmountKobo: bucket.accruedAmountKobo,
+            invoicedCount: bucket.invoicedCount,
+            invoicedAmountKobo: bucket.invoicedAmountKobo,
+            paidCount: bucket.paidCount,
+            paidAmountKobo: bucket.paidAmountKobo,
+            activeDrivers: bucket.drivers.size,
+            lastBookingAt: bucket.lastBookingAt ? bucket.lastBookingAt.toISOString() : null,
+            billingCycleDays: a.billingCycleDays,
+            paymentTermsDays: a.paymentTermsDays,
+            creditLimitKobo: a.creditLimitKobo,
+            outstandingKobo,
+            isSuspended: a.billingSuspendedAt !== null,
+            suspensionReason: a.billingSuspendedReason,
           };
         })
         .sort((a, b) => b.accruedAmountKobo - a.accruedAmountKobo);
@@ -2011,6 +2064,7 @@ export class MemoryStore implements Store {
           b.status === 'ACCRUED'
         ) {
           b.status = 'INVOICED';
+          b.invoicedAt = new Date();
           count += 1;
           amountKobo += b.amountKobo + b.vatKobo;
         }
@@ -2081,12 +2135,14 @@ export class MemoryStore implements Store {
         (m) => m.corporateId === corporateId && m.isActive,
       );
       const costCenterByUser = new Map(members.map((m) => [m.userId, m.costCenterId]));
+      const account = this.corporateAccountRows.get(corporateId);
+      if (!account) throw new Error(`Corporate account ${corporateId} not found`);
       const unattributed = await this.corporate.findUnattributedMemberBookings(corporateId);
 
       let count = 0;
       let amountKobo = 0;
       for (const b of unattributed) {
-        const billingPeriod = b.createdAt.slice(0, 7);
+        const billingPeriod = resolveBillingPeriod(account, new Date(b.createdAt)).periodKey;
         const vatKobo = Math.round(b.priceKobo * 0.075);
         await this.corporate.recordBooking({
           corporateId,
@@ -2104,6 +2160,121 @@ export class MemoryStore implements Store {
         amountKobo += b.priceKobo + vatKobo;
       }
       return { count, amountKobo };
+    },
+    updateBillingSettings: async (corporateId, patch) => {
+      const existing = this.corporateAccountRows.get(corporateId);
+      if (!existing) throw new Error(`Corporate account ${corporateId} not found`);
+      const updated: CorporateAccountRow = {
+        ...existing,
+        ...(patch.billingCycleDays !== undefined && {
+          billingCycleDays: patch.billingCycleDays,
+          billingAnchorAt: new Date(),
+        }),
+        ...(patch.paymentTermsDays !== undefined && { paymentTermsDays: patch.paymentTermsDays }),
+        ...(patch.creditLimitKobo !== undefined && { creditLimitKobo: patch.creditLimitKobo }),
+        updatedAt: new Date(),
+      };
+      this.corporateAccountRows.set(corporateId, updated);
+      return { ...updated };
+    },
+    suspendBilling: async (corporateId, reason = 'MANUAL') => {
+      const existing = this.corporateAccountRows.get(corporateId);
+      if (!existing) throw new Error(`Corporate account ${corporateId} not found`);
+      const updated: CorporateAccountRow = {
+        ...existing,
+        billingSuspendedAt: new Date(),
+        billingSuspendedReason: reason,
+        updatedAt: new Date(),
+      };
+      this.corporateAccountRows.set(corporateId, updated);
+      return { ...updated };
+    },
+    reactivateBilling: async (corporateId) => {
+      const existing = this.corporateAccountRows.get(corporateId);
+      if (!existing) throw new Error(`Corporate account ${corporateId} not found`);
+      const updated: CorporateAccountRow = {
+        ...existing,
+        billingSuspendedAt: null,
+        billingSuspendedReason: null,
+        updatedAt: new Date(),
+      };
+      this.corporateAccountRows.set(corporateId, updated);
+      return { ...updated };
+    },
+    getBillingEligibility: async (corporateId, incomingAmountKobo, at = new Date()) => {
+      const account = this.corporateAccountRows.get(corporateId);
+      if (!account) throw new Error(`Corporate account ${corporateId} not found`);
+      const { periodKey, periodStart, periodEnd } = resolveBillingPeriod(account, at);
+
+      const outstandingKobo = Array.from(this.corporateBookingRows.values())
+        .filter(
+          (b) =>
+            b.corporateId === corporateId && (b.status === 'ACCRUED' || b.status === 'INVOICED'),
+        )
+        .reduce((sum, b) => sum + b.amountKobo + b.vatKobo, 0);
+
+      if (account.billingSuspendedAt) {
+        return {
+          eligible: false,
+          reason: account.billingSuspendedReason ?? ('MANUAL' as CorporateBillingSuspensionReason),
+          outstandingKobo,
+          limitKobo: account.creditLimitKobo,
+          periodKey,
+          periodStart,
+          periodEnd,
+        };
+      }
+
+      const termsMs = account.paymentTermsDays * 24 * 60 * 60 * 1000;
+      const isOverdue = Array.from(this.corporateBookingRows.values()).some(
+        (b) =>
+          b.corporateId === corporateId &&
+          b.status === 'INVOICED' &&
+          b.invoicedAt &&
+          at.getTime() - b.invoicedAt.getTime() > termsMs,
+      );
+      if (isOverdue) {
+        const updated: CorporateAccountRow = {
+          ...account,
+          billingSuspendedAt: at,
+          billingSuspendedReason: 'OVERDUE_INVOICE',
+        };
+        this.corporateAccountRows.set(corporateId, updated);
+        return {
+          eligible: false,
+          reason: 'OVERDUE_INVOICE' as CorporateBillingSuspensionReason,
+          outstandingKobo,
+          limitKobo: account.creditLimitKobo,
+          periodKey,
+          periodStart,
+          periodEnd,
+        };
+      }
+
+      if (
+        account.creditLimitKobo !== null &&
+        outstandingKobo + incomingAmountKobo > account.creditLimitKobo
+      ) {
+        return {
+          eligible: false,
+          reason: 'CREDIT_LIMIT_EXCEEDED' as CorporateBillingSuspensionReason,
+          outstandingKobo,
+          limitKobo: account.creditLimitKobo,
+          periodKey,
+          periodStart,
+          periodEnd,
+        };
+      }
+
+      return {
+        eligible: true,
+        reason: null,
+        outstandingKobo,
+        limitKobo: account.creditLimitKobo,
+        periodKey,
+        periodStart,
+        periodEnd,
+      };
     },
   };
 

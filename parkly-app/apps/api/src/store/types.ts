@@ -1812,6 +1812,9 @@ export type Store = {
       primaryContactEmail: string;
       primaryContactPhone: string;
       billingTier?: string;
+      billingCycleDays?: number;
+      paymentTermsDays?: number;
+      creditLimitKobo?: number | null;
     }): Promise<CorporateAccountRow>;
     setBranding(
       corporateId: string,
@@ -1864,6 +1867,32 @@ export type Store = {
         >
       >,
     ): Promise<CorporateAccountRow>;
+    /** Updates a tenant's billing cycle length, payment terms and/or credit limit. */
+    updateBillingSettings(
+      corporateId: string,
+      patch: {
+        billingCycleDays?: number;
+        paymentTermsDays?: number;
+        creditLimitKobo?: number | null;
+      },
+    ): Promise<CorporateAccountRow>;
+    /** Suspends corporate billing for a tenant (manual ops action or an auto-detected reason). */
+    suspendBilling(
+      corporateId: string,
+      reason?: CorporateBillingSuspensionReason,
+    ): Promise<CorporateAccountRow>;
+    /** Clears a tenant's suspension, restoring normal corporate billing. */
+    reactivateBilling(corporateId: string): Promise<CorporateAccountRow>;
+    /**
+     * Whether a tenant may be billed `incomingAmountKobo` more right now: false if suspended, if
+     * an invoiced period is overdue past its payment terms (which also persists the suspension),
+     * or if it would push total outstanding (ACCRUED+INVOICED) past the tenant's credit limit.
+     */
+    getBillingEligibility(
+      corporateId: string,
+      incomingAmountKobo: number,
+      at?: Date,
+    ): Promise<CorporateBillingEligibility>;
     updateBranding(
       corporateId: string,
       branding: Partial<{
@@ -1918,6 +1947,8 @@ export type Store = {
       billingPeriod?: string;
       status?: CorporateBookingStatus;
     }): Promise<CorporateBookingRow>;
+    /** Which tenant (if any) a booking is already attributed to, without mutating anything. */
+    findBookingAttribution(bookingId: string): Promise<{ corporateId: string } | null>;
     /**
      * If this booking was already attributed to an employer, adds an overstay charge to that
      * same row (reopening it to ACCRUED if it had been invoiced or paid) and returns it; null if
@@ -1975,6 +2006,7 @@ export type CorporateBookingRow = {
   vatKobo: number;
   billingPeriod: string;
   status: CorporateBookingStatus;
+  invoicedAt: Date | null;
   createdAt: Date;
 };
 
@@ -1990,8 +2022,28 @@ export type CorporateAccountRow = {
   primaryContactPhone: string;
   billingTier: string;
   isActive: boolean;
+  /** 0 = legacy calendar-month billing; a positive N = a rolling N-day cycle. */
+  billingCycleDays: number;
+  billingAnchorAt: Date;
+  paymentTermsDays: number;
+  creditLimitKobo: number | null;
+  billingSuspendedAt: Date | null;
+  billingSuspendedReason: CorporateBillingSuspensionReason | null;
   createdAt: Date;
   updatedAt: Date;
+};
+
+export type CorporateBillingSuspensionReason =
+  'MANUAL' | 'OVERDUE_INVOICE' | 'CREDIT_LIMIT_EXCEEDED';
+
+export type CorporateBillingEligibility = {
+  eligible: boolean;
+  reason: CorporateBillingSuspensionReason | null;
+  outstandingKobo: number;
+  limitKobo: number | null;
+  periodKey: string;
+  periodStart: Date;
+  periodEnd: Date;
 };
 
 export type CorporateDomainRow = {

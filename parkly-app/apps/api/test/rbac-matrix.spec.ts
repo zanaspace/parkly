@@ -635,6 +635,27 @@ MATRIX.push(
     route: 'GET /v1/admin/corporate/tenants/{corporateId}/unattributed',
     expect: only(['ADMIN_FINANCE', 'ADMIN_OPS', 'SUPER_ADMIN'], 200, 403),
   },
+  // corporate:billing:configure (ADMIN_FINANCE/SUPER_ADMIN only — tighter than plain read access).
+  {
+    method: 'PATCH',
+    path: `/v1/admin/corporate/tenants/${CORP_A}/billing-settings`,
+    route: 'PATCH /v1/admin/corporate/tenants/{corporateId}/billing-settings',
+    body: { paymentTermsDays: 7 },
+    expect: only(['ADMIN_FINANCE', 'SUPER_ADMIN'], 200, 403),
+  },
+  {
+    method: 'POST',
+    path: `/v1/admin/corporate/tenants/${CORP_A}/suspend`,
+    route: 'POST /v1/admin/corporate/tenants/{corporateId}/suspend',
+    body: {},
+    expect: only(['ADMIN_FINANCE', 'SUPER_ADMIN'], 200, 403),
+  },
+  {
+    method: 'POST',
+    path: `/v1/admin/corporate/tenants/${CORP_A}/reactivate`,
+    route: 'POST /v1/admin/corporate/tenants/{corporateId}/reactivate',
+    expect: only(['ADMIN_FINANCE', 'SUPER_ADMIN'], 200, 403),
+  },
 );
 
 /** Endpoints covered by dedicated tests instead (public, write-only or per-user resources). */
@@ -818,6 +839,12 @@ describe('RBAC matrix', () => {
     primaryContactPhone: '+2348000000000',
     billingTier: 'STANDARD',
     isActive: true,
+    billingCycleDays: 0,
+    billingAnchorAt: new Date('2026-10-21T00:00:00Z'),
+    paymentTermsDays: 7,
+    creditLimitKobo: null,
+    billingSuspendedAt: null,
+    billingSuspendedReason: null,
     createdAt: new Date('2026-10-21T00:00:00Z'),
     updatedAt: new Date('2026-10-21T00:00:00Z'),
   });
