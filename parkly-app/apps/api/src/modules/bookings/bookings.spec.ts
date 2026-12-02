@@ -137,6 +137,7 @@ async function setup(opts: Parameters<typeof addLot>[1] = {}, overrides: Partial
 type Created = {
   booking: Booking;
   payment: { reference: string; status: string; authorizationUrl: string };
+  employerBillingDeclined: { reason: string } | null;
 };
 
 describe('POST /v1/bookings (FR-BOOK-001)', () => {
@@ -268,6 +269,7 @@ describe('POST /v1/bookings (FR-BOOK-001)', () => {
     expect(body.booking).toMatchObject({ status: 'PENDING_PAYMENT', totalKobo: 110_000 });
     expect(body.payment).toMatchObject({ status: 'PENDING' });
     expect(body.payment.authorizationUrl).not.toBeNull();
+    expect(body.employerBillingDeclined).toMatchObject({ reason: 'CREDIT_LIMIT_EXCEEDED' });
 
     const attributed = await t.store.corporate.listBookings(employer.id, {});
     expect(attributed).toHaveLength(0);
@@ -298,6 +300,7 @@ describe('POST /v1/bookings (FR-BOOK-001)', () => {
     const body = res.body as unknown as Created;
     expect(body.booking).toMatchObject({ status: 'PENDING_PAYMENT' });
     expect(body.payment).toMatchObject({ status: 'PENDING' });
+    expect(body.employerBillingDeclined).toMatchObject({ reason: 'MANUAL' });
 
     const attributed = await t.store.corporate.listBookings(employer.id, {});
     expect(attributed).toHaveLength(0);
@@ -1552,10 +1555,14 @@ describe('Overstay Payment (FR-BOOK-008, doc 02 §4)', () => {
       headers: { 'idempotency-key': randomUUID() },
     });
     expect(payRes.status).toBe(200);
-    const body = payRes.body as { payment: { status: string; authorizationUrl: string | null } };
+    const body = payRes.body as {
+      payment: { status: string; authorizationUrl: string | null };
+      employerBillingDeclined: { reason: string } | null;
+    };
     // Declined: the driver gets a normal checkout link instead of a silent employer charge.
     expect(body.payment).toMatchObject({ status: 'PENDING' });
     expect(body.payment.authorizationUrl).not.toBeNull();
+    expect(body.employerBillingDeclined).toMatchObject({ reason: 'MANUAL' });
 
     const session = await t.store.attend.sessionByBooking(created.booking.id);
     expect(session?.overstayStatus).toBe('DUE');
