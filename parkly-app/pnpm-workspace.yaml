@@ -8,12 +8,14 @@ onlyBuiltDependencies:
   - supabase
 
 # Security fixes for transitive dependencies (gap review T-1).
+# These bump a package wherever it appears as a plain dependency. Where the
+# vulnerable package is vitest's own optionalDependency/peerDependency on vite
+# (it ships both so a compatible vite is auto-installed), no override form
+# reaches it; it's pinned as a root devDependency instead (package.json) so
+# every workspace package hoists that version.
 overrides:
   # jsdom (UI tests) pulls undici 8.12.1; 8.12.2 fixes four advisories and is within jsdom's range.
   undici@>=8.0.0 <8.12.2: 8.12.2
-  # @expo/cli (developer CLI) pulls node-forge 1.4.0; 1.4.2 fixes five high advisories
-  # (GHSA-7wch, -jc66, -8hrf, -hqq3, -5x38) and is within its ^1 range.
-  node-forge@<1.4.1: 1.4.2
 
 # Advisories with no compatible fix, accepted until the upstream package moves
 # (doc 05 CI gates). Review by 2027-01-31 or at the next Expo SDK upgrade,

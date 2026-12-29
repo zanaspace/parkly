@@ -24,12 +24,15 @@
     "prettier": "3.9.10",
     "supabase": "2.121.0",
     "turbo": "2.11.8",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "vite": "8.3.7"
   },
   "pnpm": {
     "overrides": {
       "cross-spawn": "^7.1.2",
-      "ws": "^8.23.1"
+      "ws": "^8.23.1",
+      "node-forge": "^1.4.6",
+      "parse5": "^8.1.1"
     }
   }
 }

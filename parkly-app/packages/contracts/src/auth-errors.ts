@@ -30,6 +30,8 @@ const BY_SUPABASE_CODE: Record<string, ClientAuthErrorCode> = {
   invalid_credentials: 'AUTH_INVALID_CREDENTIALS',
   mfa_verification_failed: 'AUTH_MFA_INVALID',
   mfa_challenge_expired: 'AUTH_MFA_INVALID',
+  // Too many wrong codes in a row: Supabase locks further verification for a cooldown.
+  mfa_verification_rejected: 'AUTH_OTP_LOCKED',
   refresh_token_not_found: 'AUTH_REFRESH_INVALID',
   refresh_token_already_used: 'AUTH_REFRESH_INVALID',
   session_not_found: 'AUTH_REFRESH_INVALID',
