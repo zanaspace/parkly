@@ -32,6 +32,8 @@ describe('mapSupabaseAuthError', () => {
     [{ code: 'over_sms_send_rate_limit' }, 'OTP_RATE_LIMITED'],
     [{ code: 'invalid_credentials' }, 'AUTH_INVALID_CREDENTIALS'],
     [{ code: 'mfa_verification_failed' }, 'AUTH_MFA_INVALID'],
+    // Too many wrong authenticator codes: Supabase locks further attempts, distinct from "code is wrong".
+    [{ code: 'mfa_verification_rejected' }, 'AUTH_OTP_LOCKED'],
     // Supabase's captcha check (S-4) answers 400 with this code.
     [{ code: 'captcha_failed', status: 400 }, 'AUTH_CAPTCHA_FAILED'],
     [{ status: 403 }, 'AUTH_OTP_INVALID'],

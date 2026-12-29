@@ -97,11 +97,15 @@ export async function verifyMfa(_prev: FormState, form: FormData): Promise<FormS
   const supabase = await createClient();
   const { data: factors, error: listError } = await supabase.auth.mfa.listFactors();
   if (listError) return { error: authErrorMessage(listError) };
+  let lastError: { code?: string | undefined; status?: number | undefined } = {
+    code: 'mfa_verification_failed',
+  };
   for (const factor of factors?.totp ?? []) {
     const { error } = await supabase.auth.mfa.challengeAndVerify({ factorId: factor.id, code });
     if (!error) redirect(safeNext(field(form, 'next')));
+    lastError = error;
   }
-  return { error: authErrorMessage({ code: 'mfa_verification_failed' }) };
+  return { error: authErrorMessage(lastError) };
 }
 
 // --- password reset ------------------------------------------------------------
