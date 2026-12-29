@@ -104,6 +104,9 @@ export async function verifyMfa(_prev: FormState, form: FormData): Promise<FormS
     const { error } = await supabase.auth.mfa.challengeAndVerify({ factorId: factor.id, code });
     if (!error) redirect(safeNext(field(form, 'next')));
     lastError = error;
+    // Already locked for this account: trying the rest would only add more
+    // failed attempts and extend the lockout, especially with several factors enrolled.
+    if (mapSupabaseAuthError(error) === 'AUTH_OTP_LOCKED') break;
   }
   return { error: authErrorMessage(lastError) };
 }
